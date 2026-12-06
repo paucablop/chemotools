@@ -8,5 +8,5 @@ Classification Methods
     :nosignatures:
 
     OneClassPCA
-    PLSDA
+    PLSDiscriminantAnalysis
     SIMCA

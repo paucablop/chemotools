@@ -1,4 +1,4 @@
-"""Tests for PLSDA classifier."""
+"""Tests for the PLSDiscriminantAnalysis classifier."""
 
 import numpy as np
 import pytest
@@ -7,19 +7,19 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.estimator_checks import check_estimator
 
-from chemotools.classification import PLSDA
+from chemotools.classification import PLSDiscriminantAnalysis
 
 
-def test_compliance_pls_da():
-    check_estimator(PLSDA())
+def test_compliance_pls_discriminant_analysis():
+    check_estimator(PLSDiscriminantAnalysis())
 
 
-class TestPLSDAFunctionality:
+class TestPLSDiscriminantAnalysisFunctionality:
     def test_binary_classification(self):
         X, y = make_classification(
             n_samples=100, n_features=20, n_classes=2, random_state=42
         )
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         preds = clf.predict(X)
         assert set(np.unique(preds)) <= set(np.unique(y))
         assert clf.score(X, y) > 0.8
@@ -32,7 +32,7 @@ class TestPLSDAFunctionality:
             n_informative=6,
             random_state=42,
         )
-        clf = PLSDA(n_components=4).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=4).fit(X, y)
         assert clf.centroids_.shape == (3, 4)
         assert clf.score(X, y) > 0.7
 
@@ -40,7 +40,7 @@ class TestPLSDAFunctionality:
         X, y = make_classification(
             n_samples=100, n_features=20, n_classes=2, random_state=0
         )
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         proba = clf.predict_proba(X)
         np.testing.assert_array_almost_equal(proba.sum(axis=1), np.ones(len(X)))
 
@@ -48,7 +48,7 @@ class TestPLSDAFunctionality:
         X, y = make_classification(
             n_samples=100, n_features=20, n_classes=3, n_informative=6, random_state=0
         )
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         proba = clf.predict_proba(X)
         preds_from_proba = clf.classes_[np.argmax(proba, axis=1)]
         np.testing.assert_array_equal(preds_from_proba, clf.predict(X))
@@ -57,7 +57,7 @@ class TestPLSDAFunctionality:
         X, y = make_classification(
             n_samples=100, n_features=20, n_classes=2, random_state=0
         )
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         scores = clf.decision_function(X)
         assert scores.shape == (100,)
         preds_from_scores = clf.classes_[(scores > 0).astype(int)]
@@ -67,7 +67,7 @@ class TestPLSDAFunctionality:
         X, y = make_classification(
             n_samples=150, n_features=20, n_classes=3, n_informative=6, random_state=0
         )
-        clf = PLSDA(n_components=4).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=4).fit(X, y)
         scores = clf.decision_function(X)
         assert scores.shape == (150, 3)
         preds_from_scores = clf.classes_[np.argmax(scores, axis=1)]
@@ -78,7 +78,7 @@ class TestPLSDAFunctionality:
             n_samples=90, n_features=20, n_classes=3, n_informative=6, random_state=1
         )
         string_labels = np.array(["brazil", "ethiopia", "vietnam"])[y]
-        clf = PLSDA(n_components=3).fit(X, string_labels)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, string_labels)
         preds = clf.predict(X)
         assert set(np.unique(preds)) <= {"brazil", "ethiopia", "vietnam"}
 
@@ -87,7 +87,10 @@ class TestPLSDAFunctionality:
             n_samples=100, n_features=20, n_classes=2, random_state=42
         )
         pipe = Pipeline(
-            [("scaler", StandardScaler()), ("plsda", PLSDA(n_components=3))]
+            [
+                ("scaler", StandardScaler()),
+                ("plsda", PLSDiscriminantAnalysis(n_components=3)),
+            ]
         )
         pipe.fit(X, y)
         assert pipe.score(X, y) > 0.8
@@ -103,7 +106,7 @@ class TestPLSDAFunctionality:
             n_clusters_per_class=1,
             random_state=7,
         )
-        clf = PLSDA(n_components=2).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=2).fit(X, y)
         preds = clf.predict(X)
         assert set(np.unique(preds)) <= set(np.unique(y))
         assert clf.centroids_.shape == (5, 2)
@@ -118,7 +121,7 @@ class TestPLSDAFunctionality:
         X = np.vstack([X_majority, X_minority])
         y = np.array([0] * 90 + [1] * 10)
 
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         preds = clf.predict(X)
         assert set(np.unique(preds)) <= {0, 1}
         # With well-separated clusters, the minority class should still be
@@ -129,7 +132,7 @@ class TestPLSDAFunctionality:
         X, y = make_classification(
             n_samples=100, n_features=20, n_classes=2, random_state=42
         )
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         single_pred = clf.predict(X[:1])
         single_proba = clf.predict_proba(X[:1])
         assert single_pred.shape == (1,)
@@ -140,8 +143,12 @@ class TestPLSDAFunctionality:
         X, y = make_classification(
             n_samples=100, n_features=20, n_classes=2, random_state=42
         )
-        scores_via_fit_transform = PLSDA(n_components=3).fit_transform(X, y)
-        scores_via_two_step = PLSDA(n_components=3).fit(X, y).transform(X)
+        scores_via_fit_transform = PLSDiscriminantAnalysis(
+            n_components=3
+        ).fit_transform(X, y)
+        scores_via_two_step = (
+            PLSDiscriminantAnalysis(n_components=3).fit(X, y).transform(X)
+        )
         np.testing.assert_array_almost_equal(
             scores_via_fit_transform, scores_via_two_step
         )
@@ -153,7 +160,7 @@ class TestPLSDAFunctionality:
             n_samples=100, n_features=20, n_classes=2, random_state=3
         )
         y = np.where(y01 == 0, 2, 7)
-        clf = PLSDA(n_components=3).fit(X, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, y)
         preds = clf.predict(X)
         assert set(np.unique(preds)) <= {2, 7}
 
@@ -162,7 +169,7 @@ class TestPLSDAFunctionality:
             n_samples=90, n_features=20, n_classes=3, n_informative=6, random_state=1
         )
         string_labels = np.array(["vietnam", "brazil", "ethiopia"])[y]
-        clf = PLSDA(n_components=3).fit(X, string_labels)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X, string_labels)
         np.testing.assert_array_equal(
             clf.classes_, np.array(["brazil", "ethiopia", "vietnam"])
         )
@@ -178,7 +185,7 @@ class TestPLSDAFunctionality:
         columns = [f"feature_{i}" for i in range(6)]
         X_df = pd.DataFrame(X, columns=columns)
 
-        clf = PLSDA(n_components=3).fit(X_df, y)
+        clf = PLSDiscriminantAnalysis(n_components=3).fit(X_df, y)
         np.testing.assert_array_equal(clf.feature_names_in_, columns)
         assert clf.predict(X_df).shape == (100,)
 
