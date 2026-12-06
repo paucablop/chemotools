@@ -61,6 +61,19 @@ def test_fit_and_predict(method, boundary):
     assert distant_prediction.item() == -1
 
 
+def test_rectangle_refit_removes_triangle_training_distances():
+    # Arrange
+    X = np.random.default_rng(0).normal(size=(60, 5))
+
+    # Act
+    clf = OneClassPCA(method="classic", boundary="triangle").fit(X)
+
+    # Assert
+    assert hasattr(clf, "training_distances_")
+    clf.set_params(boundary="rectangle").fit(X)
+    assert not hasattr(clf, "training_distances_")
+
+
 @pytest.mark.parametrize(
     "attribute",
     ["components_", "explained_variance_", "explained_variance_ratio_", "mean_"],

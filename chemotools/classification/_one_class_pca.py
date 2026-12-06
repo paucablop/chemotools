@@ -484,6 +484,11 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
             )  # Eq. (20) in [3]
 
         else:  # rectangle
+            # A previous triangle fit may have left training distances on
+            # this estimator.
+            if hasattr(self, "training_distances_"):
+                del self.training_distances_
+
             h_threshold, v_threshold = self.thresholds_
             h_outlier_threshold, v_outlier_threshold = self.outlier_thresholds_
 
