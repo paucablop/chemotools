@@ -14,6 +14,7 @@ from typing import Tuple
 import numpy as np
 from ikpls.sklearn import PLS as _IkplsPLS
 from sklearn.utils._param_validation import Interval, Options
+from sklearn.utils.validation import validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
 
@@ -94,7 +95,7 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
 
     copy : bool, default=True
         Whether to copy ``X`` and ``Y`` in fit before applying centering and
-        potentially scaling.
+        potentially scaling. Read-only inputs are copied even when ``copy=False``.
 
     dtype : type, default=numpy.float64
         Floating point dtype used for the computations.
@@ -324,18 +325,28 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
         self._validate_params()
 
         # The inner PLS centers/scales X and y IN PLACE when copy=False, so
-        # snapshot the raw inputs first. Both the score computation (algorithm 2
+        # snapshot writable inputs and give it working copies of read-only inputs.
+        # Both the score computation (algorithm 2
         # re-projects via transform) and the explained-variance deflation re-apply
         # the fitted preprocessing, so they must start from the original data, not
         # data already preprocessed in place. With copy=True the inputs are left
         # untouched, so no snapshot is needed.
-        if self.copy:
-            X_raw, y_raw = X, y
-        else:
-            X_raw = np.array(X, dtype=self.dtype)
-            y_raw = np.array(y, dtype=self.dtype)
+        X_fit, y_fit = X, y
+        X_raw, y_raw = X, y
+        if not self.copy:
+            if np.asarray(X).flags["W"]:
+                X_raw = np.array(X, dtype=self.dtype)
+            else:
+                X_fit = np.array(X, copy=True)
+            if np.asarray(y).flags["W"]:
+                y_raw = np.array(y, dtype=self.dtype)
+            else:
+                y_fit = np.array(y, copy=True)
 
-        super().fit(X, y)
+        super().fit(X_fit, y_fit)
+        if X_fit is not X:
+            # The writable array passed to ikpls no longer carries column names.
+            validate_data(self, X, reset=True, skip_check_array=True)
 
         # ikpls stores the training X-scores in inner_.T for algorithm 1 only
         # (algorithm 2 leaves it None), so recompute them there. Use the inner

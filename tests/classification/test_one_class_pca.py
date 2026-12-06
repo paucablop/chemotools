@@ -61,6 +61,22 @@ def test_fit_and_predict(method, boundary):
     assert distant_prediction.item() == -1
 
 
+@pytest.mark.parametrize("method", ["predict", "decision_function", "score_samples"])
+def test_feature_order_matches_fit(method):
+    # Arrange
+    pd = pytest.importorskip("pandas")
+    X = pd.DataFrame(np.random.default_rng(0).normal(size=(60, 3)), columns=list("abc"))
+
+    # Act
+    clf = OneClassPCA(method="classic").fit(X)
+    evaluate = getattr(clf, method)
+
+    # Assert
+    assert evaluate(X).shape == (len(X),)
+    with pytest.raises(ValueError, match="Feature names must be in the same order"):
+        evaluate(X.iloc[:, ::-1])
+
+
 def test_rectangle_refit_removes_triangle_training_distances():
     # Arrange
     X = np.random.default_rng(0).normal(size=(60, 5))

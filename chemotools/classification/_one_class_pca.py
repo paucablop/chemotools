@@ -382,7 +382,9 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         n_samples, _ = X.shape
 
         # 4. Fit the PCA model to the training data
-        self.pca_ = PCA(n_components=self.n_components)
+        self.pca_ = PCA(
+            n_components=self.n_components,
+        )
         self.scores_ = self.pca_.fit_transform(X)  # Eq. (6) in [1]
 
         # 4.1. Check that retained singular values are positive and finite
@@ -543,10 +545,6 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         not the outlier limits. The three-way categorization is recorded
         separately for training samples during :meth:`fit`.
         """
-        check_is_fitted(self, ["pca_", "thresholds_"])
-        X = validate_data(
-            self, X, y="no_validation", ensure_2d=True, reset=False, dtype=np.float64
-        )
         score = self.decision_function(X)
 
         return np.where(score < 0, -1, 1)
@@ -561,7 +559,8 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
-            Samples to evaluate using the fitted model.
+            Samples to evaluate using the fitted model. Named columns must
+            match those seen during fit, in the same order.
 
         Returns
         -------
@@ -585,7 +584,9 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         comparable across boundary geometries.
         """
         check_is_fitted(self, ["pca_", "thresholds_"])
-
+        X = validate_data(
+            self, X, y="no_validation", ensure_2d=True, reset=False, dtype=np.float64
+        )
         h, v = self._compute_distances(X)
 
         if self.boundary == "triangle":
