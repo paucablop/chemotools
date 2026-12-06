@@ -406,8 +406,15 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         h = np.sum(T**2 / ((n_samples - 1) * eigval), axis=1)  # Eq. (8) in [1]
 
         # 5.2. Calculate orthogonal distance (OD, v)
-        residuals = X - self.pca_.inverse_transform(T)  # Eq. (16) in [1]
-        v = np.sum(residuals**2, axis=1)
+        residuals = X - self.pca_.inverse_transform(T)
+
+        if np.linalg.norm(residuals) <= rtol * np.linalg.norm(X - self.pca_.mean_):
+            raise ValueError(
+                "PCA residuals are numerically negligible; cannot estimate the "
+                "orthogonal-distance distribution. Reduce n_components."
+            )
+
+        v = np.sum(residuals**2, axis=1)  # Eq. (16) in [1]
 
         # 5.3 Calculate statistics for SD and OD
         if self.method == "classic":

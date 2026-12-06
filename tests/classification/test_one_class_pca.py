@@ -118,20 +118,30 @@ def test_invalid_fit(case):
 
 
 @pytest.mark.parametrize(
-    "coordinates, distance",
-    [([-1, 1, -1, 1], "Score"), ([-1, 0, 0, 1], "Orthogonal")],
+    "scores, residuals, distance",
+    [
+        ([-2, 2, -2, 2], [1, 0, -1, 0], "Score"),
+        ([-2, 0, 0, 2], [1, -1, -1, 1], "Orthogonal"),
+    ],
 )
-def test_classic_rejects_constant_distance(coordinates, distance):
-    """Equal score magnitudes or exact reconstruction give zero distance spread."""
+def test_classic_rejects_constant_distance(scores, residuals, distance):
+    """Only the distance under test has constant magnitude."""
     # Arrange
-    x = np.tile(coordinates, 8)
-    X = np.column_stack((x, np.zeros_like(x)))
+    X = np.tile(np.column_stack((scores, residuals)), (16, 1))
 
     # Act
     clf = OneClassPCA(n_components=1, method="classic")
 
     # Assert
     with pytest.raises(ValueError, match=f"{distance} distance standard deviation"):
+        clf.fit(X)
+
+
+def test_fit_rejects_negligible_residuals():
+    X = np.column_stack(([-2, 0, 0, 2], [1e-16, -1e-16, -1e-16, 1e-16]))
+    clf = OneClassPCA(n_components=1, method="classic")
+
+    with pytest.raises(ValueError, match="PCA residuals are numerically negligible"):
         clf.fit(X)
 
 
