@@ -108,8 +108,6 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     (6, 3)
     """
 
-    # TODO: Add parameter constraints
-
     _parameter_constraints = {
         "estimator": [HasMethods(["predict"])],
         "class_names": ["array-like", None],
