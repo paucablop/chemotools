@@ -722,13 +722,8 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
             accuracy range. The estimate is retained.
         """
         # Check for valid median_u and iqr_u values
-        if not (
-            np.isfinite(median_u) and median_u > 0 and np.isfinite(iqr_u) and iqr_u > 0
-        ):
-            raise ValueError(
-                "Median_U and IQR_U must be finite and strictly positive, but found "
-                f"median_u={median_u}, iqr_u={iqr_u}"
-            )
+        _check_positive_finite(median_u, "Median")
+        _check_positive_finite(iqr_u, "IQR")
 
         # Check the log-term for invalid calculation
         log_term = np.log(CONSTANT_B) + np.log(median_u) - np.log(iqr_u)
