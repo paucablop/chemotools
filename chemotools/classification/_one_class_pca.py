@@ -30,12 +30,18 @@ CONSTANT_B = 2.68631
 CONSTANT_C = 0.84332
 
 
-# Helper method to ensure positive finite values
+# Helper methods
 def _check_positive_finite(values, name):
     """Raise ValueError if any value is nonfinite or not strictly positive."""
     values = np.asarray(values, dtype=float)
     if not np.isfinite(values).all() or np.any(values <= 0):
         raise ValueError(f"{name} must be finite and strictly positive.")
+
+
+def _check_distance_spread(std, mean, rtol, name):
+    _check_positive_finite(std, name)
+    if std <= rtol * mean:
+        raise ValueError(f"{name} is negligible relative to its mean.")
 
 
 class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
@@ -349,7 +355,8 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         for score distance and the sample mean for orthogonal distance.
         Degrees of freedom are twice the squared ratio of each mean to its
         sample standard deviation, rounded to the nearest integer with a
-        minimum of 1.
+        minimum of 1. Fitting fails if either standard deviation is
+        numerically negligible relative to its corresponding mean.
 
         Both robust methods use medians and interquartile ranges. The
         "robust-numeric" method solves the chi-square IQR-to-median matching equation;
@@ -382,9 +389,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         n_samples, _ = X.shape
 
         # 4. Fit the PCA model to the training data
-        self.pca_ = PCA(
-            n_components=self.n_components,
-        )
+        self.pca_ = PCA(n_components=self.n_components, svd_solver="full")
         self.scores_ = self.pca_.fit_transform(X)  # Eq. (6) in [1]
 
         # 4.1. Check that retained singular values are positive and finite
@@ -393,7 +398,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
 
         rtol = np.finfo(X.dtype).eps * max(X.shape)
 
-        if not np.isfinite(s).all() or s[-1] <= rtol * s[0]:
+        if s[-1] <= rtol * s[0]:
             raise ValueError(
                 "Retained components are numerically degenerate. Reduce n_components."
             )
@@ -428,9 +433,12 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
             h_std_ = np.std(h, ddof=1)
             v_std_ = np.std(v, ddof=1)
 
-            # Verify the distances are positive and finite
-            _check_positive_finite(h_std_, "Score distance standard deviation")
-            _check_positive_finite(v_std_, "Orthogonal distance standard deviation")
+            _check_distance_spread(
+                h_std_, self.h0_, rtol, "Score distance standard deviation"
+            )
+            _check_distance_spread(
+                v_std_, self.v0_, rtol, "Orthogonal distance standard deviation"
+            )
 
             # Moment based DoF rounded to the nearest positive int (Eq. (12) in [3])
             self.Nh_ = max(1, int(np.rint(2 * (self.h0_ / h_std_) ** 2)))
