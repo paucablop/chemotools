@@ -683,6 +683,11 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
             If Brent's method fails to converge.
         """
 
+        # Check for valid median_u and iqr_u values
+        _check_positive_finite(median_u, "Median")
+        _check_positive_finite(iqr_u, "IQR")
+
+        # Define the objective function
         def objective(dof):
             q25, q50, q75 = chi2.ppf([0.25, 0.5, 0.75], df=dof)
             return (q75 - q25) / q50 - iqr_u / median_u
