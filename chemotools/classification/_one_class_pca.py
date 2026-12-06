@@ -181,8 +181,9 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
     Notes
     -----
     The score distance ``h`` is the sum of squared PCA scores divided by
-    the corresponding squared training singular values. The orthogonal
-    distance ``v`` is the squared reconstruction error.
+    the corresponding squared training singular values (defined immediately
+    after Eq. (1) in [2]_). The orthogonal instance ``v`` is the squared
+    reconstruction error.
 
     For a per-sample rejection probability ``p``, the triangular boundary
     compares ``Nh_ * h / h0_ + Nv_ * v / v0_`` with the chi-square quantile
@@ -212,7 +213,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
            "Acceptance areas for multivariate classification derived by
            projection methods." Journal of Chemometrics, 22(11-12), 601-609.
 
-    .. [2] Pomerantsev, A. L., Rodionova, O., Kucheryavskiy, S.,
+    .. [2] Kucheryavskiy, S., Rodionova, O., Pomerantsev, A. L.,
            "A comprehensive tutorial on Data-Driven SIMCA: Theory and
            implementation in web." Journal of Chemometrics, 38(7), 1-19.
 
@@ -311,7 +312,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
-            Training samples from the target class. At least two samples
+            Training samples from the target class. At least n_components + 2 samples
             are required.
 
         y : Ignored, default=None
@@ -414,9 +415,13 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
             self.h0_ = self.n_components / n_samples  # Eq. (9) in [1]
             self.v0_ = v.mean()  # Eq. (18) in [1]
 
-            # Distances standard deviations (SD and OD)
-            h_std_ = np.std(h, ddof=1)  # Eq. (13) in [3]
-            v_std_ = np.std(v, ddof=1)  # Eq. (13) in [3]
+            # Distances standard deviations (SD and OD) Eq. (13) in [3]
+            h_std_ = np.std(h, ddof=1)
+            v_std_ = np.std(v, ddof=1)
+
+            # Verify the distances are positive and finite
+            _check_positive_finite(h_std_, "Score distance standard deviation")
+            _check_positive_finite(v_std_, "Orthogonal distance standard deviation")
 
             # Moment based DoF rounded to the nearest positive int (Eq. (12) in [3])
             self.Nh_ = max(1, int(np.rint(2 * (self.h0_ / h_std_) ** 2)))
@@ -661,7 +666,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
             Median of the observed distances.
         iqr_u : float
             Interquartile range of the observed distances.
-        bracket : tuple of (float, float), default=(1, 10_000)
+        bracket : tuple of (float, float), default=(1e-12, 10_000)
             Root-search endpoints. The interval must bracket a root.
 
         Returns

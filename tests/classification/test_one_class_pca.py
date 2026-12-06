@@ -105,6 +105,24 @@ def test_invalid_fit(case):
 
 
 @pytest.mark.parametrize(
+    "coordinates, distance",
+    [([-1, 1, -1, 1], "Score"), ([-1, 0, 0, 1], "Orthogonal")],
+)
+def test_classic_rejects_constant_distance(coordinates, distance):
+    """Equal score magnitudes or exact reconstruction give zero distance spread."""
+    # Arrange
+    x = np.tile(coordinates, 8)
+    X = np.column_stack((x, np.zeros_like(x)))
+
+    # Act
+    clf = OneClassPCA(n_components=1, method="classic")
+
+    # Assert
+    with pytest.raises(ValueError, match=f"{distance} distance standard deviation"):
+        clf.fit(X)
+
+
+@pytest.mark.parametrize(
     "median, iqr",
     [(0, 1), (1, 0), (-1, 1), (1, -1), (np.inf, 1), (1, np.nan)],
 )
