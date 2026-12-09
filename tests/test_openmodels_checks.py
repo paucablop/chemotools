@@ -92,10 +92,13 @@ def _required_params(cls):
 
 
 def _estimators():
+    # Leaves out estimators it can't build, so collection doesn't fail and
+    # test_every_estimator_can_be_built reports them instead.
     return [
         cls(**CONSTRUCTOR_ARGS.get(name, dict)())
         for name, cls in all_estimators()
         if name not in NEEDS_FITTED_MODEL
+        and (name in CONSTRUCTOR_ARGS or not _required_params(cls))
     ]
 
 
