@@ -165,6 +165,10 @@ class _BaseWhittaker(
         )
 
 
+class _KernelNormalizationError(ValueError):
+    """Raised when an FIR kernel's coefficients do not sum to one."""
+
+
 class _BaseFIRFilter(
     DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator, ABC
 ):
@@ -200,7 +204,7 @@ class _BaseFIRFilter(
 
     def __init__(
         self,
-        window_length: int = 21,
+        window_length: int | Literal["auto"] = 21,
         mode: Literal["mirror", "constant", "nearest", "wrap", "interp"] = "interp",
         axis: int = 1,
         window_size=DEPRECATED_PARAMETER,
@@ -239,13 +243,14 @@ class _BaseFIRFilter(
             self, X, y="no_validation", ensure_2d=True, reset=True, dtype=np.float64
         )
 
-        self.window_length_ = resolve_renamed_parameter(
+        window_length = resolve_renamed_parameter(
             new_name="window_length",
             new_value=self.window_length,
             new_default=21,
             old_name="window_size",
             old_value=self.window_size,
         )
+        self.window_length_ = self._select_window_length(X, window_length)
 
         if self.window_length_ < 3 or self.window_length_ % 2 == 0:
             raise ValueError("window_length must be an odd integer >= 3.")
@@ -253,9 +258,13 @@ class _BaseFIRFilter(
         if self.kernel_.ndim != 1 or self.kernel_.size != self.window_length_:
             raise ValueError("kernel must be 1D with length equal to window_length.")
         if not np.allclose(self.kernel_.sum(), 1.0, atol=1e-12):
-            raise ValueError("kernel must be DC-preserving (sum == 1).")
+            raise _KernelNormalizationError("kernel must be DC-preserving (sum == 1).")
         self._half_ = (self.window_length_ - 1) // 2
         return self
+
+    def _select_window_length(self, X: np.ndarray, window_length: int) -> int:
+        """Return the window length to use for the validated training data."""
+        return window_length
 
     def transform(self, X: np.ndarray, y: Optional[np.ndarray] = None) -> np.ndarray:
         """Apply the FIR filter along the configured axis.
