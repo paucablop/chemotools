@@ -264,7 +264,6 @@ class _BaseFIRFilter(
             raise ValueError("kernel must be 1D with length equal to window_length.")
         if not np.allclose(self.kernel_.sum(), 1.0, atol=1e-12):
             raise ValueError("kernel must be DC-preserving (sum == 1).")
-        self._half_ = (self.window_length_ - 1) // 2
         return self
 
     def transform(self, X: np.ndarray, y: Optional[np.ndarray] = None) -> np.ndarray:
@@ -313,7 +312,7 @@ class _BaseFIRFilter(
 
     # --- shared convolution/padding ---
     def _apply_filter_1d(self, x: np.ndarray) -> np.ndarray:
-        m = self._half_
+        m = (self.window_length_ - 1) // 2
         xp = self._pad_1d(x, m)
         return np.convolve(xp, self.kernel_, mode="valid")  # same length as x
 
