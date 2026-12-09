@@ -64,7 +64,8 @@ class _BaseWhittaker(
     DtD_ : ndarray
         Precomputed linear-system structure for the configured solver backend.
     solver_ : WhittakerSolver
-        Solver instance created during :meth:`fit`.
+        Solver for the fitted system, built from ``solver_type``, ``lam`` and
+        ``DtD_`` when accessed.
 
     Examples
     --------
@@ -97,6 +98,8 @@ class _BaseWhittaker(
         super().__setstate__(state)
         if "n_jobs" not in self.__dict__:
             self.n_jobs = 1
+        # Pickles from before solver_ was a property stored the solver object.
+        self.__dict__.pop("solver_", None)
 
     def fit(self, X: np.ndarray, y=None) -> Self:
         """Validate data and precompute solver artifacts.
@@ -116,8 +119,15 @@ class _BaseWhittaker(
         self._validate_params()
         X = validate_data(self, X, ensure_2d=True, reset=True, dtype=np.float64)
         self.DtD_ = self._precompute_DtD(X.shape[1])
-        self.solver_ = whittaker_solver_factory(self.solver_type, self.lam, self.DtD_)
         return self._fit_core(X, y, solver=self.solver_)
+
+    @property
+    def solver_(self) -> WhittakerSolver:
+        # Built on access rather than stored: it only holds lam and DtD_, and
+        # keeping fitted state in public attributes lets tools that save them
+        # (e.g. openmodels) restore the estimator. Raises AttributeError before
+        # fit, as DtD_ isn't set, so check_is_fitted keeps working.
+        return whittaker_solver_factory(self.solver_type, self.lam, self.DtD_)
 
     def transform(self, X: np.ndarray, y=None) -> np.ndarray:
         """Apply the subclass-defined Whittaker transform blockwise.
