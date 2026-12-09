@@ -18,7 +18,9 @@ from chemotools._deprecation import (
     resolve_renamed_parameter,
 )
 
-from ._base import _BaseFIRFilter
+from ._base import _BaseFIRFilter, _KernelNormalizationError
+
+_DEFAULT_MAX_WINDOW_LENGTH = 51
 
 
 class SavitzkyGolayFilter(_BaseFIRFilter):
@@ -27,9 +29,10 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
 
     Parameters
     ----------
-    window_length : int, optional
-        The size of the window to use for the Savitzky-Golay
-        filter. Must be odd. Default is 3.
+    window_length : int or "auto", default=3
+        This filter accepts odd fixed window lengths of at least 3.
+        With "auto", fit selects one window across the training spectra by
+        generalized cross-validation (GCV).
 
     polyorder : int, optional
         The order of the polynomial to use for the Savitzky-Golay filter. Must be less
@@ -47,28 +50,43 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
 
     axis : int, optional
         Axis along which the filter is applied. Default is 1 (feature axis).
+        Automatic window selection requires axis 1.
+
+    max_window_length : int, default=51
+        Upper bound in channels for automatic window selection. Candidates are
+        odd, greater than ``polyorder + 1``, and no longer than the spectrum.
 
     Attributes
     ----------
     n_features_in_ : int
         The number of features in the training data.
 
+    window_length_ : int
+        The window length used to transform spectra after fitting.
+
+    Notes
+    -----
+    Automatic selection pools squared residuals in the units of the training
+    spectra and uses the trace of the smoother for the selected boundary mode.
+    Equal GCV scores favor the shorter window.
+
     Examples
     --------
-    >>> from chemotools.datasets import load_fermentation_train
+    >>> import numpy as np
     >>> from chemotools.smooth import SavitzkyGolayFilter
-    >>> # Load sample data
-    >>> X, _ = load_fermentation_train()
-    >>> # Initialize SavitzkyGolayFilter
-    >>> sgf = SavitzkyGolayFilter()
-    SavitzkyGolayFilter()
-    >>> # Fit and transform the data
-    >>> X_smoothed = sgf.fit_transform(X)
+    >>> X = np.array([[0.0, 1.0, 2.0, 4.0, 2.0, 1.0, 0.0]])
+    >>> sgf = SavitzkyGolayFilter(window_length="auto", polyorder=2).fit(X)
+    >>> sgf.window_length_
+    7
+    >>> X_smoothed = sgf.transform(X)
 
     """
 
     _parameter_constraints: dict = {
-        "window_length": [Interval(Integral, 1, None, closed="left")],
+        "window_length": [
+            Interval(Integral, 1, None, closed="left"),
+            StrOptions({"auto"}),
+        ],
         "polyorder": [Interval(Integral, 0, None, closed="left")],
         "window_size": [
             Interval(Integral, 1, None, closed="left"),
@@ -80,30 +98,36 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
         ],
         "mode": [StrOptions({"mirror", "constant", "nearest", "wrap", "interp"})],
         "axis": [Interval(Integral, 0, None, closed="left")],
+        "max_window_length": [Interval(Integral, 3, None, closed="left")],
     }
 
     def __init__(
         self,
-        window_length: int = 3,
+        window_length: int | Literal["auto"] = 3,
         polyorder: int = 1,
         mode: Literal["mirror", "constant", "nearest", "wrap", "interp"] = "nearest",
         axis: int = 1,
         window_size=DEPRECATED_PARAMETER,
         polynomial_order=DEPRECATED_PARAMETER,
+        *,
+        max_window_length: int = _DEFAULT_MAX_WINDOW_LENGTH,
     ) -> None:
         super().__init__(
             window_length=window_length, mode=mode, axis=axis, window_size=window_size
         )
         self.polyorder = polyorder
         self.polynomial_order = polynomial_order
+        self.max_window_length = max_window_length
 
     def __setstate__(self, state: dict) -> None:
-        """Restore old pickles that stored only deprecated polynomial aliases."""
+        """Restore parameters missing from older pickles."""
         super().__setstate__(state)
         if "polyorder" not in self.__dict__ and "polynomial_order" in self.__dict__:
             self.polyorder = self.polynomial_order
         if "polynomial_order" not in self.__dict__:
             self.polynomial_order = DEPRECATED_PARAMETER
+        if "max_window_length" not in self.__dict__:
+            self.max_window_length = _DEFAULT_MAX_WINDOW_LENGTH
 
     def fit(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
@@ -151,6 +175,92 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
             The transformed data.
         """
         return super().transform(X, y)
+
+    def _select_window_length(
+        self, X: np.ndarray, window_length: int | Literal["auto"]
+    ) -> int:
+        if window_length != "auto":
+            return window_length
+
+        self.__dict__.pop("kernel_", None)
+        if self.axis != 1:
+            raise ValueError('window_length="auto" requires axis=1.')
+
+        n_features = X.shape[1]
+        minimum = max(3, self.polyorder_ + 2)
+        maximum = min(self.max_window_length, n_features)
+        first_odd = minimum if minimum % 2 else minimum + 1
+        windows = range(first_odd, maximum + 1, 2)
+        if not windows:
+            raise ValueError(
+                f"No eligible odd window length between {minimum} and {maximum} "
+                f"(n_features={n_features}). "
+                "Reduce polyorder or increase max_window_length if the spectrum allows."
+            )
+
+        # A common scale avoids overflow when squaring residuals.
+        scale = np.max(np.abs(X))
+        if scale > 0:
+            X = X / scale
+
+        best_window = None
+        best_score = np.inf
+        for window in windows:
+            score = self._score_window(X, window)
+            if score < best_score:
+                best_score = score
+                best_window = window
+
+        if best_window is None:
+            raise ValueError("Could not score any window. Try a smaller polyorder.")
+        return best_window
+
+    def _score_window(self, X: np.ndarray, window_length: int) -> float:
+        candidate = SavitzkyGolayFilter(window_length, self.polyorder_, self.mode)
+        try:
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                candidate.fit(X)
+        except _KernelNormalizationError:
+            return np.inf
+
+        coordinates = np.linspace(-1.0, 1.0, window_length)
+        powers = np.vander(coordinates, self.polyorder_ + 1, increasing=True)
+        if not np.allclose(candidate.kernel_ @ powers[:, 1:], 0, atol=1e-8):
+            return np.inf
+
+        if self.mode == "interp":
+            _, _, rank, _, _ = np.polyfit(
+                np.arange(window_length),
+                np.zeros(window_length),
+                self.polyorder_,
+                full=True,
+            )
+            if rank < self.polyorder_ + 1:
+                return np.inf
+
+        n_features = X.shape[1]
+        residual_fraction = 1 - candidate._smoothing_trace(n_features) / n_features
+        if residual_fraction <= np.finfo(np.float64).eps:
+            return np.inf
+
+        residuals = X - candidate.transform(X)
+        return float(np.mean(residuals**2) / residual_fraction**2)
+
+    def _smoothing_trace(self, n_features: int) -> float:
+        half = self._half_
+        center = self.kernel_[half]
+        trace = n_features * center
+        if self.mode == "nearest":
+            trace += 1 - center
+        elif self.mode == "mirror":
+            # Only even offsets can reflect a channel onto itself.
+            left = self.kernel_[:half][::-1]
+            right = self.kernel_[half + 1 :]
+            trace += left[1::2].sum() + right[1::2].sum()
+        elif self.mode == "interp":
+            # Edge leverages sum to the local projection trace minus its center.
+            trace = (n_features - self.window_length_) * center + self.polyorder_ + 1
+        return float(trace)
 
     def _compute_kernel(self) -> np.ndarray:
         if self.polyorder_ >= self.window_length_:
