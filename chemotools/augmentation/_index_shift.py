@@ -17,9 +17,16 @@ from sklearn.utils._param_validation import Interval, Real, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
-class IndexShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator):
+class IndexShift(
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
+):
     """
     Shift the spectrum a given number of indices between -shift and +shift drawn
     from a discrete uniform distribution.
@@ -51,6 +58,10 @@ class IndexShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstim
     ----------
     n_features_in_ : int
         The number of features in the input data.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Examples
     --------
@@ -115,7 +126,7 @@ class IndexShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstim
         )
 
         # Instantiate the random number generator
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
 
         return self
 
@@ -170,7 +181,7 @@ class IndexShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstim
         result : np.ndarray of shape (n_features,)
             The shifted signal.
         """
-        shift = self._rng.randint(-self.shift, self.shift + 1)
+        shift = self.rng_.randint(-self.shift, self.shift + 1)
 
         if self.padding_mode == "wrap":
             return np.roll(x, shift)

@@ -18,9 +18,16 @@ from sklearn.utils._param_validation import Interval, Real
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
-class ScatterShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator):
+class ScatterShift(
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
+):
     """Augment spectra with random multiplicative scatter and a polynomial baseline.
 
     This transformer applies the *forward* Extended Multiplicative Scatter
@@ -68,6 +75,10 @@ class ScatterShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEst
 
     n_features_in_ : int
         Number of features seen during :meth:`fit`.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Notes
     -----
@@ -154,7 +165,7 @@ class ScatterShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEst
         self.polynomial_basis_ = np.vander(x_indices, N=self.order + 1, increasing=True)
 
         # Instantiate the random number generator
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
 
         return self
 
@@ -193,14 +204,14 @@ class ScatterShift(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEst
         n_samples = X_.shape[0]
 
         # Draw one multiplicative factor per spectrum: m ~ U(1 - s, 1 + s)
-        multiplicative_factors = self._rng.uniform(
+        multiplicative_factors = self.rng_.uniform(
             low=1 - self.multiplicative_scale,
             high=1 + self.multiplicative_scale,
             size=(n_samples, 1),
         )
 
         # Draw polynomial baseline coefficients per spectrum: c_i ~ U(-s, s)
-        baseline_coefficients = self._rng.uniform(
+        baseline_coefficients = self.rng_.uniform(
             low=-self.additive_scale,
             high=self.additive_scale,
             size=(n_samples, self.order + 1),
