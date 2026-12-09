@@ -1,4 +1,4 @@
-import pickle
+import copy
 
 import numpy as np
 import pytest
@@ -47,7 +47,7 @@ def test_random_generator_is_a_public_fitted_attribute(augmenter, spectra):
 def test_loads_pickles_with_the_private_random_generator(augmenter, spectra):
     # Arrange: the state a fitted augmenter was pickled with when it kept `_rng`
     fitted = clone(augmenter).fit(spectra)
-    state = dict(vars(pickle.loads(pickle.dumps(fitted))))
+    state = copy.deepcopy(vars(fitted))
     state["_rng"] = state.pop("rng_")
     old = type(augmenter).__new__(type(augmenter))
 

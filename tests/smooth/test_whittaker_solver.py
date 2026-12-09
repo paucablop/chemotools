@@ -1,4 +1,4 @@
-import pickle
+import copy
 
 import numpy as np
 import pytest
@@ -70,7 +70,7 @@ def test_loads_pickles_with_a_stored_solver(estimator, solver_type, spectra):
     # Arrange: the state a fitted estimator was pickled with when it stored solver_
     # (holding the lam used in fit) and had no lam_
     fitted = clone(estimator).set_params(solver_type=solver_type).fit(spectra)
-    state = dict(vars(pickle.loads(pickle.dumps(fitted))))
+    state = copy.deepcopy(vars(fitted))
     state["solver_"] = whittaker_solver_factory(
         solver_type, state.pop("lam_"), state["DtD_"]
     )

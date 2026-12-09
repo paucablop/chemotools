@@ -1,4 +1,4 @@
-import pickle
+import copy
 
 import numpy as np
 import pytest
@@ -31,7 +31,7 @@ def test_fit_keeps_no_private_state(fir_filter, spectra):
 def test_loads_pickles_with_the_private_half_window(fir_filter, spectra):
     # Arrange: the state a fitted filter was pickled with when it stored `_half_`
     fitted = clone(fir_filter).fit(spectra)
-    state = dict(vars(pickle.loads(pickle.dumps(fitted))))
+    state = copy.deepcopy(vars(fitted))
     state["_half_"] = (fitted.window_length_ - 1) // 2
     old = type(fir_filter).__new__(type(fir_filter))
 

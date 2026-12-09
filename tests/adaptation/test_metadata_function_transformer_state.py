@@ -1,4 +1,4 @@
-import pickle
+import copy
 
 import numpy as np
 import pytest
@@ -49,7 +49,7 @@ def test_loads_pickles_with_the_private_fitted_flag(validate, data):
     # `_is_fitted` instead of `metadata_`
     X, reference = data
     fitted = _transformer(validate).fit(X)
-    state = dict(vars(pickle.loads(pickle.dumps(fitted))))
+    state = copy.deepcopy(vars(fitted))
     del state["metadata_"]
     state["_is_fitted"] = True
     old = MetadataFunctionTransformer.__new__(MetadataFunctionTransformer)
