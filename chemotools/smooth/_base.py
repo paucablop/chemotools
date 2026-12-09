@@ -12,6 +12,7 @@ from numbers import Integral
 from typing import TYPE_CHECKING, Literal, Optional
 
 import numpy as np
+import scipy.sparse as sp
 from sklearn.base import BaseEstimator, OneToOneFeatureMixin, TransformerMixin
 from sklearn.utils.validation import check_is_fitted, validate_data
 
@@ -63,9 +64,11 @@ class _BaseWhittaker(
     ----------
     DtD_ : ndarray
         Precomputed linear-system structure for the configured solver backend.
+    lam_ : float
+        Regularization strength used during :meth:`fit`.
     solver_ : WhittakerSolver
-        Solver for the fitted system, built from ``solver_type``, ``lam`` and
-        ``DtD_`` when accessed.
+        Solver for the fitted system, built from ``lam_`` and ``DtD_`` when
+        accessed.
 
     Examples
     --------
@@ -98,8 +101,11 @@ class _BaseWhittaker(
         super().__setstate__(state)
         if "n_jobs" not in self.__dict__:
             self.n_jobs = 1
-        # Pickles from before solver_ was a property stored the solver object.
-        self.__dict__.pop("solver_", None)
+        # Pickles from before solver_ was a property stored the solver object,
+        # which holds the lam used in fit.
+        solver = self.__dict__.pop("solver_", None)
+        if solver is not None and "lam_" not in self.__dict__:
+            self.lam_ = solver.lam
 
     def fit(self, X: np.ndarray, y=None) -> Self:
         """Validate data and precompute solver artifacts.
@@ -119,15 +125,19 @@ class _BaseWhittaker(
         self._validate_params()
         X = validate_data(self, X, ensure_2d=True, reset=True, dtype=np.float64)
         self.DtD_ = self._precompute_DtD(X.shape[1])
+        self.lam_ = self.lam
         return self._fit_core(X, y, solver=self.solver_)
 
     @property
     def solver_(self) -> WhittakerSolver:
-        # Built on access rather than stored: it only holds lam and DtD_, and
+        # Built on access rather than stored: it only holds lam_ and DtD_, and
         # keeping fitted state in public attributes lets tools that save them
-        # (e.g. openmodels) restore the estimator. Raises AttributeError before
-        # fit, as DtD_ isn't set, so check_is_fitted keeps working.
-        return whittaker_solver_factory(self.solver_type, self.lam, self.DtD_)
+        # (e.g. openmodels) restore the estimator. Built from what fit used, not
+        # from the current params, so set_params without a refit doesn't change
+        # it. Raises AttributeError before fit, as DtD_ isn't set, so
+        # check_is_fitted keeps working.
+        solver_type = "sparse" if sp.issparse(self.DtD_) else "banded"
+        return whittaker_solver_factory(solver_type, self.lam_, self.DtD_)
 
     def transform(self, X: np.ndarray, y=None) -> np.ndarray:
         """Apply the subclass-defined Whittaker transform blockwise.
