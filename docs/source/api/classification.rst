@@ -10,7 +10,7 @@ Classification methods for spectral data. These methods assign discrete class la
 .. code-block:: python
 
    from chemotools.classification import (
-       PLSDA,
+       PLSDiscriminantAnalysis,
    )
 
 Available Classes
@@ -22,7 +22,7 @@ Available Classes
 
    * - Class
      - Description
-   * - :doc:`PLSDA </methods/generated/chemotools.classification.PLSDA>`
+   * - :doc:`PLSDiscriminantAnalysis </methods/generated/chemotools.classification.PLSDiscriminantAnalysis>`
      - Partial Least Squares Discriminant Analysis for classification
 
 See Also

@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from chemotools._optional import import_optional_dependency
@@ -43,16 +45,7 @@ def test_import_optional_dependency_real_optional(monkeypatch):
     Test that if import fails for a real optional package (e.g. pandas),
     the raised ImportError includes the correct package name and caller.
     """
-    import builtins
-
-    real_import = builtins.__import__
-
-    def fake_import(name, *args, **kwargs):
-        if name == "pandas":
-            raise ImportError("No module named 'pandas'")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.__import__", fake_import)
+    monkeypatch.setitem(sys.modules, "pandas", None)
 
     with pytest.raises(ImportError) as excinfo:
         import_optional_dependency("pandas", caller_name="test_loader")

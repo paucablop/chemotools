@@ -1,5 +1,5 @@
 """
-The module :mod:`chemotools.classification._pls_da` implements PLS-DA
+The module :mod:`chemotools.classification._pls_discriminant_analysis` implements PLS-DA
 (Partial Least Squares Discriminant Analysis), a classifier built on top of
 PLS regression by treating one-hot encoded class labels as the regression
 target and assigning new samples to their nearest class centroid in the
@@ -19,7 +19,7 @@ from sklearn.utils.validation import check_is_fitted, check_X_y
 from chemotools.regression import PLSRegression
 
 
-class PLSDA(ClassifierMixin, PLSRegression):
+class PLSDiscriminantAnalysis(ClassifierMixin, PLSRegression):
     """PLS Discriminant Analysis (PLS-DA) classifier.
 
     PLS-DA turns PLS regression into a classifier by regressing X against a
@@ -68,13 +68,13 @@ class PLSDA(ClassifierMixin, PLSRegression):
 
     Examples
     --------
-    >>> from chemotools.classification import PLSDA
+    >>> from chemotools.classification import PLSDiscriminantAnalysis
     >>> import numpy as np
     >>>
     >>> X = np.random.randn(100, 50)
     >>> y = np.array([0] * 50 + [1] * 50)
     >>>
-    >>> plsda = PLSDA(n_components=3)
+    >>> plsda = PLSDiscriminantAnalysis(n_components=3)
     >>> plsda.fit(X, y)
     >>> predictions = plsda.predict(X)
     >>> probabilities = plsda.predict_proba(X)
@@ -130,7 +130,7 @@ class PLSDA(ClassifierMixin, PLSRegression):
         tags.target_tags.single_output = True
         return tags
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> "PLSDA":
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "PLSDiscriminantAnalysis":
         """Fit the PLS-DA model.
 
         Parameters
@@ -142,7 +142,7 @@ class PLSDA(ClassifierMixin, PLSRegression):
 
         Returns
         -------
-        self : PLSDA
+        self : PLSDiscriminantAnalysis
             Fitted estimator with populated ``classes_`` and ``centroids_``.
         """
         _, y = check_X_y(X, y)
