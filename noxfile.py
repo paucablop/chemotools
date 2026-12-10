@@ -16,7 +16,7 @@ TEST_DEPENDENCIES = (
     "pytest>=8.3.0",
     "pytest-cov>=6.3.0",
     # openmodels estimator checks (tests/test_openmodels_checks.py); needs Python 3.11+
-    "openmodels>=0.3.0; python_version >= '3.11'",
+    "openmodels>=0.3.1; python_version >= '3.11'",
 )
 
 LINT_DEPENDENCIES = ("ruff>=0.10.0",)
