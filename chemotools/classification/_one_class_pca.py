@@ -16,7 +16,12 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import brentq
 from scipy.stats import chi2
-from sklearn.base import BaseEstimator, OutlierMixin
+from sklearn.base import (
+    BaseEstimator,
+    ClassNamePrefixFeaturesOutMixin,
+    OutlierMixin,
+    TransformerMixin,
+)
 from sklearn.decomposition import PCA
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
@@ -44,7 +49,13 @@ def _check_distance_spread(std, mean, rtol, name):
         raise ValueError(f"{name} is negligible relative to its mean.")
 
 
-class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
+class OneClassPCA(
+    DocLinkMixin,
+    ClassNamePrefixFeaturesOutMixin,
+    TransformerMixin,
+    OutlierMixin,
+    BaseEstimator,
+):
     """One-class PCA (Principal Component Analysis) classifier.
 
     Model a target class using PCA. Score distances measure variation within
@@ -523,7 +534,39 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         # API convention for implementing the selected acceptance rule
         self.offset_ = -1
 
+        # 9. Add the number of features out
+        self._n_features_out = self.pca_.n_components_
+
         return self
+
+    def transform(self, X, y=None) -> NDArray[np.float64]:
+        """Transforms samples returning the scores on the PCA subspace
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples, n_features)
+            Samples to transform using the fitted model.
+
+        y : Ignored, default=None
+            Not used, present for API consistency by convention.
+
+        Returns
+        -------
+        scores: ndarray of shape (n_samples, n_components)
+
+        Raises
+        ------
+        NotFittedError
+            If the estimator has not been fitted.
+        """
+        # Check the estimator is fitted & validate data
+        check_is_fitted(self, ["pca_", "thresholds_"])
+
+        X = validate_data(
+            self, X, y="no_validation", ensure_2d=True, reset=False, dtype=np.float64
+        )
+
+        return self.pca_.transform(X)
 
     def predict(self, X, y=None) -> NDArray[np.int_]:
         """Classify samples as accepted or rejected by the fitted model.
@@ -591,11 +634,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         probabilities of class membership, and their magnitudes need not be
         comparable across boundary geometries.
         """
-        check_is_fitted(self, ["pca_", "thresholds_"])
-        X = validate_data(
-            self, X, y="no_validation", ensure_2d=True, reset=False, dtype=np.float64
-        )
-        h, v = self._compute_distances(X)
+        h, v = self.compute_distances(X)
 
         if self.boundary == "triangle":
             # Combines scaled distance with Nh and Nv DoF (Eq. (18) in [3])
@@ -644,7 +683,7 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         check_is_fitted(self, ["pca_", "thresholds_"])
         return self.score_samples(X) - self.offset_
 
-    def _compute_distances(self, X) -> tuple:
+    def compute_distances(self, X) -> tuple:
         """Compute score and orthogonal distances from the fitted PCA model.
 
         Parameters
@@ -660,6 +699,12 @@ class OneClassPCA(DocLinkMixin, OutlierMixin, BaseEstimator):
         v : ndarray of shape (n_samples,)
             Orthogonal distances: sums of squared reconstruction residuals.
         """
+        # Data validation
+        check_is_fitted(self, ["pca_", "thresholds_"])
+        X = validate_data(
+            self, X, y="no_validation", ensure_2d=True, reset=False, dtype=np.float64
+        )
+
         # Calculate the scores onto the model
         scores = self.pca_.transform(X)
 
