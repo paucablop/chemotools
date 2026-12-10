@@ -21,11 +21,30 @@ import inspect
 
 import numpy as np
 import pytest
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 om = pytest.importorskip("openmodels.utils.estimator_checks")
 
 from chemotools.adaptation.functions import subtract_reference  # noqa: E402
 from chemotools.utils.discovery import all_estimators  # noqa: E402
+
+# The data the checks fit on, to fit the models the outlier detectors and selectors
+# take. They keep scikit-learn's default tags, so it's the same for all of them: PCA()
+# stands in, as VIPSelector and SRSelector can't be built without a fitted model.
+X_CHECK, Y_CHECK = om.make_check_data(PCA())
+
+
+def _pca():
+    return PCA(n_components=2).fit(X_CHECK)
+
+
+def _pls():
+    # scikit-learn's PLSRegression: chemotools' own (ikpls) can't be saved yet.
+    return PLSRegression(n_components=2).fit(X_CHECK, Y_CHECK)
+
 
 # Values for required params.
 CONSTRUCTOR_ARGS = {
@@ -34,18 +53,16 @@ CONSTRUCTOR_ARGS = {
         "metadata": ("reference",),
     },
     "XAxisInterpolator": lambda: {"common_x_axis": np.linspace(1100.0, 1900.0, 50)},
-}
-
-# Their required `model` must already be fitted, and the checks clone the estimator,
-# which unfits it (as with scikit-learn's check_estimator).
-NEEDS_FITTED_MODEL = {
-    "DModX",
-    "HotellingT2",
-    "Leverage",
-    "QResiduals",
-    "SRSelector",
-    "StudentizedResiduals",
-    "VIPSelector",
+    # `model` must already be fitted; the checks keep it fitted when they clone.
+    "DModX": lambda: {"model": _pls()},
+    "HotellingT2": lambda: {"model": _pca()},
+    "Leverage": lambda: {"model": _pca()},
+    "QResiduals": lambda: {
+        "model": make_pipeline(StandardScaler(), PCA(n_components=2)).fit(X_CHECK)
+    },
+    "SRSelector": lambda: {"model": _pls()},
+    "StudentizedResiduals": lambda: {"model": _pls()},
+    "VIPSelector": lambda: {"model": _pls()},
 }
 
 # Inference methods that need more than X, or that openmodels doesn't call itself.
@@ -59,9 +76,14 @@ EXTRA_CALLS = {
             e.transform(X, x_axis=_x_axis(X))
         ),
     },
+    "StudentizedResiduals": {
+        "predict": lambda e, X, y: e.predict(X, y),
+        "predict_residuals": lambda e, X, y: e.predict_residuals(X, y),
+    },
 }
 METHOD_CALLS = {
     "predict_all_components": lambda e, X, y: e.predict_all_components(X),
+    "predict_residuals": lambda e, X, y: e.predict_residuals(X),
 }
 
 _IKPLS = (
@@ -97,8 +119,7 @@ def _estimators():
     return [
         cls(**CONSTRUCTOR_ARGS.get(name, dict)())
         for name, cls in all_estimators()
-        if name not in NEEDS_FITTED_MODEL
-        and (name in CONSTRUCTOR_ARGS or not _required_params(cls))
+        if name in CONSTRUCTOR_ARGS or not _required_params(cls)
     ]
 
 
@@ -112,14 +133,12 @@ def _extra_calls(estimator):
 
 
 def test_every_estimator_can_be_built():
-    """A new estimator with required params must be added to CONSTRUCTOR_ARGS (or
-    NEEDS_FITTED_MODEL), or the checks below can't build it."""
+    """A new estimator with required params must be added to CONSTRUCTOR_ARGS, or the
+    checks below can't build it."""
     missing = {
         name: _required_params(cls)
         for name, cls in all_estimators()
-        if _required_params(cls)
-        and name not in CONSTRUCTOR_ARGS
-        and name not in NEEDS_FITTED_MODEL
+        if _required_params(cls) and name not in CONSTRUCTOR_ARGS
     }
     assert not missing, f"add these to CONSTRUCTOR_ARGS: {missing}"
 
