@@ -121,9 +121,6 @@ class IndexSelector(DocLinkMixin, XAxisMixin, SelectorMixin, BaseEstimator):
         X = validate_data(
             self, X, y="no_validation", ensure_2d=True, reset=True, dtype=np.float64
         )
-        # Set the fitted attribute to True
-        self._is_fitted = True
-
         axis_values = self._resolve_x_axis(self.x_axis, self.wavenumbers)
 
         # Set the start and end indices

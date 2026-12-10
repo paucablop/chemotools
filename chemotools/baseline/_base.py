@@ -28,7 +28,7 @@ class _BaselineWhittakerMixin:
     - a `_calculate_baseline(x, w, max_iter, solver)` method
       returning (baseline, weights).
     - a ``solver_`` fitted attribute (a :class:`WhittakerSolver` instance,
-      set by ``_BaseWhittaker.fit``).
+      provided by ``_BaseWhittaker`` once fitted).
     - a `w_init_` attribute set during fit (typically from
       `_compute_warmstart_weights`).
 
