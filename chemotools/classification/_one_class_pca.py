@@ -21,6 +21,7 @@ from sklearn.base import (
     ClassNamePrefixFeaturesOutMixin,
     OutlierMixin,
     TransformerMixin,
+    clone,
 )
 from sklearn.decomposition import PCA
 from sklearn.utils._param_validation import Interval, StrOptions
@@ -385,8 +386,11 @@ class OneClassPCA(
         self._validate_params()
 
         # 2. Check that X is a 2D array and has only finite values
+        # Validate on a cloned estimator to avoid overwriting n_features_in_
+        # and feature_names_in_ on a failed refit. These parameters are set later
+        schema = clone(self)
         X = validate_data(
-            self,
+            schema,
             X,
             y="no_validation",
             ensure_min_samples=self.n_components + 2,
@@ -400,11 +404,11 @@ class OneClassPCA(
         n_samples, _ = X.shape
 
         # 4. Fit the PCA model to the training data
-        self.pca_ = PCA(n_components=self.n_components, svd_solver="full")
-        self.scores_ = self.pca_.fit_transform(X)  # Eq. (6) in [1]
+        pca = PCA(n_components=self.n_components, svd_solver="full")
+        scores = pca.fit_transform(X)  # Eq. (6) in [1]
 
         # 4.1. Check that retained singular values are positive and finite
-        s = self.pca_.singular_values_
+        s = pca.singular_values_
         _check_positive_finite(s, "Retained singular values")
 
         rtol = np.finfo(X.dtype).eps * max(X.shape)
@@ -416,17 +420,17 @@ class OneClassPCA(
 
         # 5. Calculate distances
         # 5.1. Calculate score distance (SD, h)
-        T = self.scores_
-        eigval = self.pca_.explained_variance_
+        T = scores
+        eigval = pca.explained_variance_
 
         # The eigenvalues are scaled because scikit-learn calculates XtX it using
         # Bessel correction.
         h = np.sum(T**2 / ((n_samples - 1) * eigval), axis=1)  # Eq. (8) in [1]
 
         # 5.2. Calculate orthogonal distance (OD, v)
-        residuals = X - self.pca_.inverse_transform(T)
+        residuals = X - pca.inverse_transform(T)
 
-        if np.linalg.norm(residuals) <= rtol * np.linalg.norm(X - self.pca_.mean_):
+        if np.linalg.norm(residuals) <= rtol * np.linalg.norm(X - pca.mean_):
             raise ValueError(
                 "PCA residuals are numerically negligible; cannot estimate the "
                 "orthogonal-distance distribution. Reduce n_components."
@@ -435,107 +439,74 @@ class OneClassPCA(
         v = np.sum(residuals**2, axis=1)  # Eq. (16) in [1]
 
         # 5.3 Calculate statistics for SD and OD
-        if self.method == "classic":
-            # Mean  distances (SD and OD)
-            self.h0_ = self.n_components / n_samples  # Eq. (9) in [1]
-            self.v0_ = v.mean()  # Eq. (18) in [1]
-
-            # Distances standard deviations (SD and OD) Eq. (13) in [3]
-            h_std_ = np.std(h, ddof=1)
-            v_std_ = np.std(v, ddof=1)
-
-            _check_distance_spread(
-                h_std_, self.h0_, rtol, "Score distance standard deviation"
-            )
-            _check_distance_spread(
-                v_std_, self.v0_, rtol, "Orthogonal distance standard deviation"
-            )
-
-            # Moment based DoF rounded to the nearest positive int (Eq. (12) in [3])
-            self.Nh_ = max(1, int(np.rint(2 * (self.h0_ / h_std_) ** 2)))
-            self.Nv_ = max(1, int(np.rint(2 * (self.v0_ / v_std_) ** 2)))
-
-        else:
-            # Median calculation (Eq. (14) in [3])
-            median_h = np.median(h)
-            median_v0 = np.median(v)
-
-            # Interquantile range calculation (Eq. (14) in [3])
-            iqr_h = np.percentile(h, 75) - np.percentile(h, 25)
-            iqr_v = np.percentile(v, 75) - np.percentile(v, 25)
-            if self.method == "robust-approx":
-                # Fast robust estimation of DoF for SD and OD using Eq. (16) in [3] and
-                # rounding to the closest integeer as suggested in [3]
-                self.Nh_ = self._estimate_robust_fast_dof(median_h, iqr_h)
-                self.Nv_ = self._estimate_robust_fast_dof(median_v0, iqr_v)
-
-            if self.method == "robust-numeric":
-                # Estimate score and orthogonal distance DoF using Eq. (15) in [3].
-                # Use Brent's method with a lower bound of 0.01 to avoid underflow
-                # of the chi-square median and division by zero in the objective.
-                # Round the root to an integer with a minimum of 1.
-                self.Nh_ = self._estimate_robust_dof(
-                    median_h, iqr_h, bracket=(1e-2, self.upper_bracket)
-                )
-                self.Nv_ = self._estimate_robust_dof(
-                    median_v0, iqr_v, bracket=(1e-2, self.upper_bracket)
-                )
-
-            # Estimate the sample means using Eq. (17) in [3]
-            self.h0_ = self._estimate_robust_distance_mean(median_h, iqr_h, self.Nh_)
-            self.v0_ = self._estimate_robust_distance_mean(median_v0, iqr_v, self.Nv_)
+        h0, v0, Nh, Nv = self._estimate_distance_statistics(h, v, rtol=rtol)
 
         # 6. Calculate acceptance and outlier boundaries.
-        self.outlier_alpha_ = -np.expm1(np.log1p(-self.gamma) / n_samples)
+        outlier_alpha = -np.expm1(np.log1p(-self.gamma) / n_samples)
 
         # The outlier boundary must lie outside the acceptance boundary
         # to define regular, extreme, and outlier regions.
-        if self.outlier_alpha_ >= self.alpha:
+        if outlier_alpha >= self.alpha:
             raise ValueError(
                 "gamma must give a per-sample outlier probability smaller than alpha."
             )
 
-        self.thresholds_ = self._calculate_thresholds(self.alpha)
-        self.outlier_thresholds_ = self._calculate_thresholds(self.outlier_alpha_)
+        thresholds = self._calculate_thresholds(self.alpha, Nh=Nh, Nv=Nv, h0=h0, v0=v0)
+        outlier_thresholds = self._calculate_thresholds(
+            outlier_alpha, Nh=Nh, Nv=Nv, h0=h0, v0=v0
+        )
 
         # 7. Identify training samples outside each boundary.
         if self.boundary == "triangle":
-            self.training_distances_ = (
-                self.Nh_ * h / self.h0_ + self.Nv_ * v / self.v0_
-            )  # Eq. (18) in [3]
+            training_distances = Nh * h / h0 + Nv * v / v0  # Eq. (18) in [3]
 
-            outside_acceptance = (
-                self.training_distances_ > self.thresholds_
-            )  # Eq. (19) in [3]
-            self.training_outliers_ = (
-                self.training_distances_ > self.outlier_thresholds_
+            outside_acceptance = training_distances > thresholds  # Eq. (19) in [3]
+            training_outliers = (
+                training_distances > outlier_thresholds
             )  # Eq. (20) in [3]
 
         else:  # rectangle
-            # A previous triangle fit may have left training distances on
-            # this estimator.
-            if hasattr(self, "training_distances_"):
-                del self.training_distances_
-
-            h_threshold, v_threshold = self.thresholds_
-            h_outlier_threshold, v_outlier_threshold = self.outlier_thresholds_
+            training_distances = None
+            h_threshold, v_threshold = thresholds
+            h_outlier_threshold, v_outlier_threshold = outlier_thresholds
 
             # Eq. (25) in [1]
             outside_acceptance = (h > h_threshold) | (v > v_threshold)
-            self.training_outliers_ = (h > h_outlier_threshold) | (
-                v > v_outlier_threshold
-            )
+            training_outliers = (h > h_outlier_threshold) | (v > v_outlier_threshold)
 
         # Eq. (20) in [3]
-        self.training_regular_ = ~outside_acceptance
-        self.training_extremes_ = outside_acceptance & ~self.training_outliers_
+        training_regular = ~outside_acceptance
+        training_extremes = outside_acceptance & ~training_outliers
 
         # 8. Set decision offset.
         # API convention for implementing the selected acceptance rule
         self.offset_ = -1
 
-        # 9. Add the number of features out
-        self._n_features_out = self.pca_.n_components_
+        # 9. Publish fitted attributes only after calibration succeeds.
+        # A failed first fit leaves the estimator unfitted; a failed refit preserves
+        # the previous model and its feature metadata.
+        self.pca_ = pca
+        self.scores_ = scores
+        self.h0_, self.v0_ = h0, v0
+        self.Nh_, self.Nv_ = Nh, Nv
+        self.outlier_alpha_ = outlier_alpha
+        self.thresholds_ = thresholds
+        self.outlier_thresholds_ = outlier_thresholds
+        self.training_regular_ = training_regular
+        self.training_extremes_ = training_extremes
+        self.training_outliers_ = training_outliers
+        self._n_features_out = pca.n_components_
+        self.n_features_in_ = schema.n_features_in_
+
+        if hasattr(schema, "feature_names_in_"):
+            self.feature_names_in_ = schema.feature_names_in_
+        elif hasattr(self, "feature_names_in_"):
+            del self.feature_names_in_
+
+        if training_distances is not None:
+            self.training_distances_ = training_distances
+        elif hasattr(self, "training_distances_"):
+            del self.training_distances_
 
         return self
 
@@ -865,7 +836,9 @@ class OneClassPCA(
             )
         )
 
-    def _calculate_thresholds(self, tail_probability: float):
+    def _calculate_thresholds(
+        self, tail_probability: float, Nh: float, Nv: float, h0: float, v0: float
+    ):
         """Calculate limits for the selected boundary geometry.
 
         Parameters
@@ -892,7 +865,7 @@ class OneClassPCA(
         """
         if self.boundary == "triangle":
             # Eq. (4)-(5) in [2]
-            return chi2.isf(tail_probability, df=self.Nh_ + self.Nv_)
+            return chi2.isf(tail_probability, df=Nh + Nv)
 
         # Separate limits with equal marginal rejection probabilities,
         # assuming independent score and orthogonal distances.
@@ -900,7 +873,61 @@ class OneClassPCA(
         marginal_tail = -np.expm1(np.log1p(-tail_probability) / 2)
 
         # Separated chi-square limits for rectangular regions (Eq. (25) in [1])
-        h_threshold = self.h0_ / self.Nh_ * chi2.isf(marginal_tail, df=self.Nh_)
-        v_threshold = self.v0_ / self.Nv_ * chi2.isf(marginal_tail, df=self.Nv_)
+        h_threshold = h0 / Nh * chi2.isf(marginal_tail, df=Nh)
+        v_threshold = v0 / Nv * chi2.isf(marginal_tail, df=Nv)
 
         return h_threshold, v_threshold
+
+    def _estimate_distance_statistics(
+        self, h: NDArray[np.float64], v: NDArray[np.float64], rtol: float
+    ) -> tuple[float, float, float, float]:
+        # Calculate statistics for SD and OD
+        if self.method == "classic":
+            # Mean  distances (SD and OD)
+            h0 = self.n_components / h.size  # Eq. (9) in [1]
+            v0 = v.mean()  # Eq. (18) in [1]
+
+            # Distances standard deviations (SD and OD) Eq. (13) in [3]
+            h_std = np.std(h, ddof=1)
+            v_std = np.std(v, ddof=1)
+
+            _check_distance_spread(h_std, h0, rtol, "Score distance standard deviation")
+            _check_distance_spread(
+                v_std, v0, rtol, "Orthogonal distance standard deviation"
+            )
+
+            # Moment based DoF rounded to the nearest positive int (Eq. (12) in [3])
+            Nh = max(1, int(np.rint(2 * (h0 / h_std) ** 2)))
+            Nv = max(1, int(np.rint(2 * (v0 / v_std) ** 2)))
+
+        else:
+            # Median calculation (Eq. (14) in [3])
+            median_h = np.median(h)
+            median_v0 = np.median(v)
+
+            # Interquantile range calculation (Eq. (14) in [3])
+            iqr_h = np.percentile(h, 75) - np.percentile(h, 25)
+            iqr_v = np.percentile(v, 75) - np.percentile(v, 25)
+            if self.method == "robust-approx":
+                # Fast robust estimation of DoF for SD and OD using Eq. (16) in [3] and
+                # rounding to the closest integeer as suggested in [3]
+                Nh = self._estimate_robust_fast_dof(median_h, iqr_h)
+                Nv = self._estimate_robust_fast_dof(median_v0, iqr_v)
+
+            if self.method == "robust-numeric":
+                # Estimate score and orthogonal distance DoF using Eq. (15) in [3].
+                # Use Brent's method with a lower bound of 0.01 to avoid underflow
+                # of the chi-square median and division by zero in the objective.
+                # Round the root to an integer with a minimum of 1.
+                Nh = self._estimate_robust_dof(
+                    median_h, iqr_h, bracket=(1e-2, self.upper_bracket)
+                )
+                Nv = self._estimate_robust_dof(
+                    median_v0, iqr_v, bracket=(1e-2, self.upper_bracket)
+                )
+
+            # Estimate the sample means using Eq. (17) in [3]
+            h0 = self._estimate_robust_distance_mean(median_h, iqr_h, Nh)
+            v0 = self._estimate_robust_distance_mean(median_v0, iqr_v, Nv)
+
+        return h0, v0, Nh, Nv
