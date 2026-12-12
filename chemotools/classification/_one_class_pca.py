@@ -160,7 +160,7 @@ class OneClassPCA(
 
     training_distances_ : ndarray of shape (n_samples,)
         Combined normalized distances of the training samples, computed as
-        ``Nh_ * h / h0_ + Nv_ * v / v0_`` for the triangular boundary. This 
+        ``Nh_ * h / h0_ + Nv_ * v / v0_`` for the triangular boundary. This
         attribute is present only when ``boundary_ == "triangle"``.
 
     thresholds_ : float or tuple of (float, float)
