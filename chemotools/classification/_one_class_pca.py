@@ -152,10 +152,16 @@ class OneClassPCA(
         Positive, integer-valued degrees of freedom for the orthogonal-distance
         distribution.
 
+    boundary_ : {"triangle", "rectangle"}
+        Boundary geometry used to calibrate the thresholds during the last
+        successful fit. Scoring uses this geometry even if the ``boundary``
+        parameter is changed; the new setting takes effect only after a
+        successful refit.
+
     training_distances_ : ndarray of shape (n_samples,)
         Combined normalized distances of the training samples, computed as
-        ``Nh_ * h / h0_ + Nv_ * v / v0_`` for the triangular boundary. This
-        array is populated only when ``boundary="triangle"``.
+        ``Nh_ * h / h0_ + Nv_ * v / v0_`` for the triangular boundary. This 
+        attribute is present only when ``boundary_ == "triangle"``.
 
     thresholds_ : float or tuple of (float, float)
         Acceptance limits calibrated using ``alpha``. For "triangle", a
@@ -451,13 +457,16 @@ class OneClassPCA(
                 "gamma must give a per-sample outlier probability smaller than alpha."
             )
 
-        thresholds = self._calculate_thresholds(self.alpha, Nh=Nh, Nv=Nv, h0=h0, v0=v0)
+        boundary = self.boundary
+        thresholds = self._calculate_thresholds(
+            self.alpha, Nh=Nh, Nv=Nv, h0=h0, v0=v0, boundary=boundary
+        )
         outlier_thresholds = self._calculate_thresholds(
-            outlier_alpha, Nh=Nh, Nv=Nv, h0=h0, v0=v0
+            outlier_alpha, Nh=Nh, Nv=Nv, h0=h0, v0=v0, boundary=boundary
         )
 
         # 7. Identify training samples outside each boundary.
-        if self.boundary == "triangle":
+        if boundary == "triangle":
             training_distances = Nh * h / h0 + Nv * v / v0  # Eq. (18) in [3]
 
             outside_acceptance = training_distances > thresholds  # Eq. (19) in [3]
@@ -490,6 +499,7 @@ class OneClassPCA(
         self.h0_, self.v0_ = h0, v0
         self.Nh_, self.Nv_ = Nh, Nv
         self.outlier_alpha_ = outlier_alpha
+        self.boundary_ = boundary
         self.thresholds_ = thresholds
         self.outlier_thresholds_ = outlier_thresholds
         self.training_regular_ = training_regular
@@ -607,14 +617,14 @@ class OneClassPCA(
         """
         h, v = self.compute_distances(X)
 
-        if self.boundary == "triangle":
+        if self.boundary_ == "triangle":
             # Combines scaled distance with Nh and Nv DoF (Eq. (18) in [3])
             combined_distance = self.Nh_ * h / self.h0_ + self.Nv_ * v / self.v0_
             distance = (
                 -combined_distance / self.thresholds_
             )  # Convention for scoring API
 
-        if self.boundary == "rectangle":
+        if self.boundary_ == "rectangle":
             # Scalar representation of the rectangular rule
             # Region supported by Eq. (25) in [1]
             h_threshold, v_threshold = self.thresholds_
@@ -837,7 +847,13 @@ class OneClassPCA(
         )
 
     def _calculate_thresholds(
-        self, tail_probability: float, Nh: float, Nv: float, h0: float, v0: float
+        self,
+        tail_probability: float,
+        Nh: float,
+        Nv: float,
+        h0: float,
+        v0: float,
+        boundary: Literal["triangle", "rectangle"],
     ):
         """Calculate limits for the selected boundary geometry.
 
@@ -863,7 +879,7 @@ class OneClassPCA(
         rejection probability under independent score and orthogonal
         distance models.
         """
-        if self.boundary == "triangle":
+        if boundary == "triangle":
             # Eq. (4)-(5) in [2]
             return chi2.isf(tail_probability, df=Nh + Nv)
 
