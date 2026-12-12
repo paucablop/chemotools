@@ -50,6 +50,20 @@ def _check_distance_spread(std, mean, rtol, name):
         raise ValueError(f"{name} is negligible relative to its mean.")
 
 
+# Calculate combined distances
+def _combined_distance(
+    h: NDArray[np.float64],
+    v: NDArray[np.float64],
+    *,
+    Nh: float,
+    Nv: float,
+    h0: float,
+    v0: float,
+) -> NDArray[np.float64]:
+    """Combine score and orthogonal distances using Equation (18) in [3]."""
+    return Nh * h / h0 + Nv * v / v0
+
+
 class OneClassPCA(
     DocLinkMixin,
     ClassNamePrefixFeaturesOutMixin,
@@ -158,10 +172,19 @@ class OneClassPCA(
         parameter is changed; the new setting takes effect only after a
         successful refit.
 
-    training_distances_ : ndarray of shape (n_samples,)
-        Combined normalized distances of the training samples, computed as
-        ``Nh_ * h / h0_ + Nv_ * v / v0_`` for the triangular boundary. This
-        attribute is present only when ``boundary_ == "triangle"``.
+    training_score_distances_ : ndarray of shape (n_samples,)
+        Score distance ``h`` for each training sample. It is the sum of
+        squared PCA scores, each divided by the squared singular value of
+        the corresponding retained component.
+
+    training_orthogonal_distances_ : ndarray of shape (n_samples,)
+        Orthogonal distance ``v`` for each training sample. It is the sum
+        of squared residuals between the sample and its PCA reconstruction.
+
+    training_combined_distances_ : ndarray of shape (n_samples,)
+        Combined distance for each training sample, derived from its score
+        and orthogonal distances. Available for both boundary geometries,
+        but used for acceptance only by the triangular boundary.
 
     thresholds_ : float or tuple of (float, float)
         Acceptance limits calibrated using ``alpha``. For "triangle", a
@@ -206,7 +229,7 @@ class OneClassPCA(
     -----
     The score distance ``h`` is the sum of squared PCA scores divided by
     the corresponding squared training singular values (defined immediately
-    after Eq. (1) in [2]_). The orthogonal instance ``v`` is the squared
+    after Eq. (1) in [2]_). The orthogonal dinstance ``v`` is the squared
     reconstruction error.
 
     For a per-sample rejection probability ``p``, the triangular boundary
@@ -329,6 +352,35 @@ class OneClassPCA(
         """
         check_is_fitted(self, ["pca_", "thresholds_"])
         return self.pca_.mean_
+
+    @property
+    def training_combined_distances_(self):
+        """Return the combined distances of the training samples.
+
+        Returns
+        -------
+        training_combined_distances_ : ndarray of shape (n_samples,)
+            One value per sample, computed as ``Nh_ * h / h0_ + Nv_ * v / v0_``,
+            where ``h`` is the score distance and ``v`` is the orthogonal distance.
+
+        Notes
+        -----
+        The triangular boundary compares this value with a single acceptance
+        limit. The rectangular boundary instead compares ``h`` and ``v`` with
+        their respective limits; it does not use the combined value for acceptance.
+        """
+        check_is_fitted(
+            self,
+            ["pca_", "training_score_distances_", "training_orthogonal_distances_"],
+        )
+        return _combined_distance(
+            h=self.training_score_distances_,
+            v=self.training_orthogonal_distances_,
+            Nh=self.Nh_,
+            Nv=self.Nv_,
+            h0=self.h0_,
+            v0=self.v0_,
+        )
 
     def fit(self, X, y=None):
         """Fit the PCA model, estimate boundaries, and categorize training samples.
@@ -467,7 +519,8 @@ class OneClassPCA(
 
         # 7. Identify training samples outside each boundary.
         if boundary == "triangle":
-            training_distances = Nh * h / h0 + Nv * v / v0  # Eq. (18) in [3]
+            # Eq. (18) in [3]
+            training_distances = _combined_distance(h, v, Nh=Nh, Nv=Nv, h0=h0, v0=v0)
 
             outside_acceptance = training_distances > thresholds  # Eq. (19) in [3]
             training_outliers = (
@@ -475,7 +528,6 @@ class OneClassPCA(
             )  # Eq. (20) in [3]
 
         else:  # rectangle
-            training_distances = None
             h_threshold, v_threshold = thresholds
             h_outlier_threshold, v_outlier_threshold = outlier_thresholds
 
@@ -505,6 +557,8 @@ class OneClassPCA(
         self.training_regular_ = training_regular
         self.training_extremes_ = training_extremes
         self.training_outliers_ = training_outliers
+        self.training_score_distances_ = h
+        self.training_orthogonal_distances_ = v
         self._n_features_out = pca.n_components_
         self.n_features_in_ = schema.n_features_in_
 
@@ -512,11 +566,6 @@ class OneClassPCA(
             self.feature_names_in_ = schema.feature_names_in_
         elif hasattr(self, "feature_names_in_"):
             del self.feature_names_in_
-
-        if training_distances is not None:
-            self.training_distances_ = training_distances
-        elif hasattr(self, "training_distances_"):
-            del self.training_distances_
 
         return self
 
@@ -619,7 +668,9 @@ class OneClassPCA(
 
         if self.boundary_ == "triangle":
             # Combines scaled distance with Nh and Nv DoF (Eq. (18) in [3])
-            combined_distance = self.Nh_ * h / self.h0_ + self.Nv_ * v / self.v0_
+            combined_distance = _combined_distance(
+                h, v, Nh=self.Nh_, Nv=self.Nv_, h0=self.h0_, v0=self.v0_
+            )
             distance = (
                 -combined_distance / self.thresholds_
             )  # Convention for scoring API

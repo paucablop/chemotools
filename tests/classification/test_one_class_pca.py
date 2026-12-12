@@ -77,17 +77,25 @@ def test_feature_order_matches_fit(method):
         evaluate(X.iloc[:, ::-1])
 
 
-def test_rectangle_refit_removes_triangle_training_distances():
+def test_refit_updates_training_distances_across_boundaries():
     # Arrange
-    X = np.random.default_rng(0).normal(size=(60, 5))
+    rng = np.random.default_rng(0)
+    clf = OneClassPCA(method="classic")
 
     # Act
-    clf = OneClassPCA(method="classic", boundary="triangle").fit(X)
+    for boundary, n_samples in [("triangle", 60), ("rectangle", 40)]:
+        X = rng.normal(size=(n_samples, 5))
+        clf.set_params(boundary=boundary).fit(X)
 
-    # Assert
-    assert hasattr(clf, "training_distances_")
-    clf.set_params(boundary="rectangle").fit(X)
-    assert not hasattr(clf, "training_distances_")
+        h, v = clf.compute_distances(X)
+
+        # Assert
+        np.testing.assert_allclose(clf.training_score_distances_, h)
+        np.testing.assert_allclose(clf.training_orthogonal_distances_, v)
+        np.testing.assert_allclose(
+            clf.training_combined_distances_,
+            clf.Nh_ * h / clf.h0_ + clf.Nv_ * v / clf.v0_,
+        )
 
 
 @pytest.mark.parametrize(
