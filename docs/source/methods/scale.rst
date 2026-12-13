@@ -8,6 +8,7 @@ Scale Methods
     :nosignatures:
 
     BandScaler
+    GlobalStandardScaler
     MinMaxScaler
     NormScaler
     ParetoScaler

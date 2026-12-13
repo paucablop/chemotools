@@ -11,6 +11,7 @@ Scaling methods to normalize spectral intensity and improve model performance.
 
    from chemotools.scale import (
        BandScaler,
+       GlobalStandardScaler,
        MinMaxScaler,
        NormScaler,
        ParetoScaler,
@@ -28,6 +29,8 @@ Available Classes
      - Description
    * - :doc:`BandScaler </methods/generated/chemotools.scale.BandScaler>`
      - Scale by the average intensity or area of a spectral band
+   * - :doc:`GlobalStandardScaler </methods/generated/chemotools.scale.GlobalStandardScaler>`
+     - Standardize all spectra using one training mean and standard deviation
    * - :doc:`MinMaxScaler </methods/generated/chemotools.scale.MinMaxScaler>`
      - Scale features to a given range (min-max normalization)
    * - :doc:`NormScaler </methods/generated/chemotools.scale.NormScaler>`
