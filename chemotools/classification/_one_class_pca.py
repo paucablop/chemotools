@@ -35,6 +35,10 @@ CONSTANT_A = 0.72414
 CONSTANT_B = 2.68631
 CONSTANT_C = 0.84332
 
+# Exact chi-square IQR-to-median ratio at one degree of freedom.
+_q25, _q50, _q75 = chi2.ppf([0.25, 0.5, 0.75], df=1)
+_CHI2_IQR_MEDIAN_RATIO_DF1 = (_q75 - _q25) / _q50
+
 
 # Helper methods
 def _check_positive_finite(values, name):
@@ -124,9 +128,9 @@ class OneClassPCA(
           Figure 2 and Eq. (25) in [1]_).
 
     upper_bracket : float, default=10_000
-        Upper endpoint of the root-search bracket ``(0.01, upper_bracket)``
+        Upper endpoint of the root-search bracket ``(1, upper_bracket)``
         for Brent's method. Used only when ``method="robust-numeric"``. The bracket
-        must contain a root.
+        must contain a root when the solver is needed.
 
     Attributes
     ----------
@@ -275,7 +279,7 @@ class OneClassPCA(
         "gamma": [Interval(Real, 0, 1, closed="neither")],
         "method": [StrOptions({"robust-numeric", "robust-approx", "classic"})],
         "boundary": [StrOptions({"triangle", "rectangle"})],
-        "upper_bracket": [Interval(Real, 0, None, closed="neither")],
+        "upper_bracket": [Interval(Real, 1, None, closed="neither")],
     }
 
     def __sklearn_tags__(self):
@@ -414,10 +418,10 @@ class OneClassPCA(
         Warns
         -----
         UserWarning
-            If ``method="robust-approx"`` estimates rounded degrees of freedom
-            of at least 50, outside the approximation's reported accuracy
-            range. The estimate is retained; no method switch is performed.
-            If ``method="robust-numeric"`` fails to converge, a RuntimeError is raised.
+            With ``method="robust-approx"``, if the IQR-to-median ratio of either
+            distance exceeds 2.68631, its degrees of freedom are set to 1.
+            If a rounded estimate is at least 50, it is retained, but is outside
+            the approximation's reported accuracy range.
 
         Notes
         -----
@@ -750,7 +754,7 @@ class OneClassPCA(
         return h, v
 
     def _estimate_robust_dof(
-        self, median_u: float, iqr_u: float, bracket=(1e-12, 10_000)
+        self, median_u: float, iqr_u: float, bracket=(1, 10_000)
     ) -> float:
         """Estimate degrees of freedom by chi-square IQR-to-median matching.
 
@@ -764,7 +768,7 @@ class OneClassPCA(
             Median of the observed distances.
         iqr_u : float
             Interquartile range of the observed distances.
-        bracket : tuple of (float, float), default=(1e-12, 10_000)
+        bracket : tuple of (float, float), default=(1.0, 10_000)
             Root-search endpoints. The interval must bracket a root.
 
         Returns
@@ -785,10 +789,15 @@ class OneClassPCA(
         _check_positive_finite(median_u, "Median")
         _check_positive_finite(iqr_u, "IQR")
 
+        # Short-circuite for DoF smaller than 1.
+        observed_ratio = iqr_u / median_u
+        if observed_ratio >= _CHI2_IQR_MEDIAN_RATIO_DF1:
+            return 1
+
         # Define the objective function
         def objective(dof):
             q25, q50, q75 = chi2.ppf([0.25, 0.5, 0.75], df=dof)
-            return (q75 - q25) / q50 - iqr_u / median_u
+            return (q75 - q25) / q50 - observed_ratio
 
         return max(1, np.round(brentq(objective, *bracket)))
 
@@ -814,15 +823,16 @@ class OneClassPCA(
         Raises
         ------
         ValueError
-            If inputs are nonfinite or not strictly positive,
-            ``iqr_u / median_u`` exceeds the supported maximum of 2.68631,
-            or the estimated degrees of freedom are nonfinite.
+            If either input is nonfinite or not strictly positive, or if the
+            estimated degrees of freedom are nonfinite.
 
         Warns
         -----
         UserWarning
-            If the rounded estimate is at least 50, outside the reported
-            accuracy range. The estimate is retained.
+            If ``iqr_u / median_u`` exceeds 2.68631, the approximation is
+            undefined and the method returns 1. If the rounded estimate is at
+            least 50, it is outside the reported accuracy range and is returned
+            unchanged.
         """
         # Check for valid median_u and iqr_u values
         _check_positive_finite(median_u, "Median")
@@ -983,14 +993,14 @@ class OneClassPCA(
 
             if self.method == "robust-numeric":
                 # Estimate score and orthogonal distance DoF using Eq. (15) in [3].
-                # Use Brent's method with a lower bound of 0.01 to avoid underflow
-                # of the chi-square median and division by zero in the objective.
-                # Round the root to an integer with a minimum of 1.
+                # The chi-square IQR-to-median ratio decreases as DoF increases.
+                # At or above the one-DoF ratio, return 1 directly (the minimum).
+                # Otherwise the root is above 1, so use 1 as Brent's lower bound.
                 Nh = self._estimate_robust_dof(
-                    median_h, iqr_h, bracket=(1e-2, self.upper_bracket)
+                    median_h, iqr_h, bracket=(1.0, self.upper_bracket)
                 )
                 Nv = self._estimate_robust_dof(
-                    median_v0, iqr_v, bracket=(1e-2, self.upper_bracket)
+                    median_v0, iqr_v, bracket=(1.0, self.upper_bracket)
                 )
 
             # Estimate the sample means using Eq. (17) in [3]
