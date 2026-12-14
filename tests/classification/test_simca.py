@@ -309,6 +309,76 @@ class TestSIMCAModelManagement:
         np.testing.assert_array_equal(clf.class_count_, [60, 60])
         np.testing.assert_allclose(clf.decision_function(X), old_decisions)
 
+    def test_failed_first_fit_leaves_classifier_unfitted(self, class_data):
+        # Arrange
+        X, y = class_data  # (91, 4), (91, 2)
+        y[:, 1] = 0  # Class 2 has no representation
+
+        # Act
+        simca = SIMCA(OneClassPCA())
+
+        # Assert
+        with pytest.raises(
+            ValueError, match="Every class must have at least one training sample"
+        ):
+            simca.fit(X, y)
+
+        with pytest.raises(NotFittedError):
+            check_is_fitted(simca)
+
+    def test_failed_first_fit_leaves_no_feature_metadata(self, class_data):
+        # Arrange
+        X, y = class_data
+        X_named = pd.DataFrame(X, columns=["a", "b", "c", "d"])
+        y[:, 1] = 0
+
+        # Act
+        simca = SIMCA(OneClassPCA())
+
+        # Assert
+        with pytest.raises(
+            ValueError, match="Every class must have at least one training sample"
+        ):
+            simca.fit(X_named, y)
+
+        assert not hasattr(simca, "n_features_in_")
+        assert not hasattr(simca, "feature_names_in_")
+
+    def test_failed_refit_preserves_previous_fit(self, class_data):
+        # Arrange
+        # Data for the first fit
+        X, y_a = class_data
+        X_named_a = pd.DataFrame(X, columns=["a", "b", "c", "d"])
+
+        # Data for the second fit
+        X_names_b = pd.DataFrame(X, columns=["e", "f", "g", "h"])
+        # Class B only gets one member
+        y_b = y_a.copy()
+        y_b[:, 1] = 0
+        y_b[-1, 1] = 1
+
+        simca = SIMCA(OneClassPCA(), n_jobs=1)
+
+        # Act
+        # First fit the model
+        simca = simca.fit(X_named_a, y_a)
+        predictions_a = simca.predict(X_named_a)
+        models_a = tuple(simca.estimators_)
+        counts_a = simca.class_count_.copy()
+
+        # Second fit (refit) the model
+        # Catch the exception, because y_b only has 1 memeber of Class B
+        with pytest.raises(ValueError, match="minimum of 4 is required by OneClassPCA"):
+            simca.fit(X_names_b, y_b)
+
+        # Assert
+        # The original fit must still be intact.
+        np.testing.assert_array_equal(simca.feature_names_in_, X_named_a.columns)
+        np.testing.assert_array_equal(simca.class_count_, counts_a)
+        np.testing.assert_array_equal(simca.predict(X_named_a), predictions_a)
+        assert len(simca.estimators_) == len(models_a)
+        assert all(current is old for current, old in zip(simca.estimators_, models_a))
+
 
 class TestSIMCAIntegration:
     def test_parallel_equivalence(self, class_data):
@@ -347,40 +417,3 @@ class TestSIMCAIntegration:
         np.testing.assert_allclose(
             pipeline.decision_function(X), manual.decision_function(X_scaled)
         )
-
-
-def test_invalid_targets_after_validation(class_data):
-    # Arrange
-    X, y = class_data  # (91, 4), (91, 2)
-    y[:, 1] = 0  # Class 2 has no representation
-
-    # Act
-    simca = SIMCA(OneClassPCA())
-
-    # Assert
-    with pytest.raises(
-        ValueError, match="Every class must have at least one training sample"
-    ):
-        simca.fit(X, y)
-
-    with pytest.raises(NotFittedError):
-        check_is_fitted(simca)
-
-
-def test_failed_first_fit_leaves_no_feature_metadata(class_data):
-    # Arrange
-    X, y = class_data
-    X_named = pd.DataFrame(X, columns=["a", "b", "c", "d"])
-    y[:, 1] = 0
-
-    # Act
-    simca = SIMCA(OneClassPCA())
-
-    # Assert
-    with pytest.raises(
-        ValueError, match="Every class must have at least one training sample"
-    ):
-        simca.fit(X_named, y)
-
-    assert not hasattr(simca, "n_features_in_")
-    assert not hasattr(simca, "feature_names_in_")
