@@ -440,8 +440,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     @available_if(lambda self: hasattr(self.estimator, "decision_function"))
     def decision_function(self, X: NDArray) -> NDArray:
         """Compute per-class decision values.
+        Positive values indicate membership; negative values indicate rejection.
 
-        Available only when ``estimator`` exposes ``decision_function``.
+        Available only when ``estimator`` exposes ``decision_function``. 
 
         Parameters
         ----------
