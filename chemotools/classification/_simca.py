@@ -96,22 +96,25 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
     Examples
     --------
+    Fit one PCA model per material using synthetic three-wavelength spectra.
+
     >>> import numpy as np
-    >>> from sklearn.svm import OneClassSVM
-    >>> from chemotools.classification._simca import SIMCA
-    >>> X = np.array([[0.0], [0.1], [0.2], [2.0], [2.1], [2.2]])
-    >>> y = np.array([[1, 0], [1, 0], [1, 0], [0, 1], [0, 1], [0, 1]])
-    >>> classifier = SIMCA(estimator=OneClassSVM(), class_names=["A", "B"])
-    >>> labels = classifier.fit_predict_labels(X, y)
-    >>> len(labels)
-    6
-    >>> classifier.predict(X).shape
-    (6, 2)
-    >>> classifier.get_class_model("A") is classifier.estimators_[0]
-    True
-    >>> _ = classifier.add_model(np.array([[4.0], [4.1], [4.2]]), class_name="C")
-    >>> classifier.predict(X).shape
-    (6, 3)
+    >>> from chemotools.classification import OneClassPCA, SIMCA
+    >>> rng = np.random.default_rng(42)
+    >>> profiles = np.array([[0.7, 0.4, 0.2], [0.4, 0.7, 0.2]])
+    >>> material = np.repeat(["A", "B"], 40)
+    >>> X = np.repeat(profiles, 40, axis=0) + rng.normal(0, 0.10, (80, 3))
+
+    >>> names = ["A", "B"]
+    >>> y = (material[:, None] == names).astype(int)  # One column per material
+    >>> detector = OneClassPCA(n_components=1, method="classic")
+    >>> library = SIMCA(detector, class_names=names).fit(X, y)
+
+    A new spectrum can match one, both, or neither material:
+
+    >>> X_test = [[0.69, 0.42, 0.21], [0.55, 0.55, 0.20], [0.40, 0.40, 0.80]]
+    >>> library.predict_labels(X_test)
+    [('A',), ('A', 'B'), ()]
     """
 
     _parameter_constraints = {
