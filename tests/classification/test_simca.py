@@ -230,8 +230,11 @@ class TestSIMCAValidation:
 
 
 class TestSIMCAModelManagement:
-    @pytest.mark.parametrize("name", [None, "", "C"])
-    def test_add_class_and_refit(self, class_data, name):
+    @pytest.mark.parametrize(
+        ("name", "expected_name"),
+        [(None, 2), ("", 2), ("C", "C"), (np.int64(42), 42)],
+    )
+    def test_add_class_and_refit(self, class_data, name, expected_name):
         # Arrange
         X, y = class_data
         clf = SIMCA(OneClassPCA(n_components=1)).fit(X, y)
@@ -247,12 +250,10 @@ class TestSIMCAModelManagement:
         assert result is clf
         assert all(clf.estimators_[k] is model for k, model in enumerate(old_models))
         assert clf.n_classes_ == 3
-        assert clf.class_names is None
+        assert clf.class_names_.tolist() == [0, 1, expected_name]
+        assert clf.get_class_model(expected_name) is clf.estimators_[-1]
         np.testing.assert_array_equal(clf.classes_, [0, 1, 2])
-        np.testing.assert_array_equal(
-            clf.class_names_,
-            np.array([0, 1, 2 if name is None or name == "" else name], dtype=object),
-        )
+        assert clf.class_names is None
         np.testing.assert_array_equal(clf.class_count_, [60, 60, 60])
         np.testing.assert_allclose(clf.decision_function(X)[:, :2], old_decisions)
         np.testing.assert_allclose(
@@ -274,15 +275,16 @@ class TestSIMCAModelManagement:
         np.testing.assert_allclose(clf.decision_function(X), old_decisions)
 
     @pytest.mark.parametrize(
-        "case",
+        ("case", "error", "message"),
         [
-            "duplicate",
-            "default_collision",
-            "features",
-            "empty_name",
+            ("duplicate", ValueError, "already exists"),
+            ("default_collision", ValueError, "already exists"),
+            ("features", ValueError, "features"),
+            ("empty_string_collision", ValueError, "already exists"),
+            ("list_name", TypeError, "string or an integer"),
         ],
     )
-    def test_failed_addition_preserves_state(self, class_data, case):
+    def test_failed_addition_preserves_state(self, class_data, case, error, message):
         # Arrange
         X, y = class_data
         clf = SIMCA(OneClassPCA(n_components=1), class_names=[0, 2]).fit(X, y)
@@ -293,12 +295,12 @@ class TestSIMCAModelManagement:
             "duplicate": 2,
             "default_collision": None,
             "features": "C",
-            "empty_name": "",
+            "empty_string_collision": "",
+            "list_name": ["A", "B"],
         }[case]
 
         # Act / Assert
-        message = "features" if case == "features" else "already exists"
-        with pytest.raises(ValueError, match=message):
+        with pytest.raises(error, match=message):
             clf.add_model(X_new, class_name=name)
 
         assert clf.n_classes_ == len(clf.estimators_) == 2
