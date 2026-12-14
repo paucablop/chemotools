@@ -442,7 +442,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         """Compute per-class decision values.
         Positive values indicate membership; negative values indicate rejection.
 
-        Available only when ``estimator`` exposes ``decision_function``. 
+        Available only when ``estimator`` exposes ``decision_function``.
 
         Parameters
         ----------
