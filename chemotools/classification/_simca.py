@@ -21,6 +21,12 @@ from sklearn.utils.parallel import Parallel, delayed
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 
+def _validate_class_name(name: object) -> None:
+    """Validate class names are strings of ints"""
+    if isinstance(name, (bool, np.bool_)) or not isinstance(name, (str, Integral)):
+        raise TypeError("Each class name must be a string or an integer.")
+
+
 class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     """Generalized Soft Independent Modeling of Class Analogy (SIMCA) classifier.
 
@@ -212,6 +218,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         if class_names.shape != classes.shape:
             raise ValueError("class_names must contain one name per target column.")
 
+        for name in class_names:
+            _validate_class_name(name)
+
         if len(set(class_names)) != len(classes):
             raise ValueError("class_names must be unique")
 
@@ -318,12 +327,12 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         """
         return self.fit(X, y).predict_labels(X)
 
-    def get_class_model(self, class_name: str | int) -> BaseEstimator:
+    def get_class_model(self, class_name: str | int | None = None) -> BaseEstimator:
         """Retrieve a fitted model by class name.
 
         Parameters
         ----------
-        class_name : str or int
+        class_name : str, int or None
             Name in ``class_names_``, or an integer index if names were omitted.
 
         Returns
@@ -349,7 +358,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         return self.estimators_[np.where(self.class_names_ == class_name)[0][0]]
 
-    def add_model(self, X: NDArray, class_name: None | str = None) -> "SIMCA":
+    def add_model(self, X: NDArray, class_name: str | int | None = None) -> "SIMCA":
         """Append a class model without refitting existing models.
 
         Fit a clone of ``estimator`` to all supplied samples.
@@ -360,7 +369,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             New class members, with the same features and order as in
             :meth:`fit`.
 
-        class_name : str or None, default=None
+        class_name : str, int or None, default=None
             New class name. None or an empty string uses the next zero-based
             class index. The resolved name must not already exist.
 
@@ -373,6 +382,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         ------
         NotFittedError
             If the classifier is not fitted.
+
+        TypeError
+            If an explicit name is not a string or an integer.
+            Booleans are not accepted.
 
         ValueError
             If the resolved name already exists or the training data are
@@ -401,9 +414,12 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             dtype=np.float64,
         )
 
-        new_class_name = (
-            self.n_classes_ if class_name is None or class_name == "" else class_name
-        )
+        # Resolve new class name
+        if class_name is None or (isinstance(class_name, str) and class_name == ""):
+            new_class_name = self.n_classes_
+        else:
+            _validate_class_name(class_name)
+            new_class_name = class_name
 
         if new_class_name in self.class_names_:
             raise ValueError(f"Class name {new_class_name!r} already exists")
