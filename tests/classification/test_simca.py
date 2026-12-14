@@ -11,7 +11,7 @@ from sklearn.neighbors import LocalOutlierFactor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import OneClassSVM
-from sklearn.utils.estimator_checks import check_estimator
+from sklearn.utils.estimator_checks import check_estimator, check_is_fitted
 
 from chemotools.classification import SIMCA, OneClassPCA
 
@@ -346,3 +346,21 @@ class TestSIMCAIntegration:
         np.testing.assert_allclose(
             pipeline.decision_function(X), manual.decision_function(X_scaled)
         )
+
+
+def test_invalid_targets_after_validation(class_data):
+    # Arrange
+    X, y = class_data  # (91, 4), (91, 2)
+    y[:, 1] = 0  # Class 2 has no representation
+
+    # Act
+    simca = SIMCA(OneClassPCA())
+
+    # Assert
+    with pytest.raises(
+        ValueError, match="Every class must have at least one training sample"
+    ):
+        simca.fit(X, y)
+
+    with pytest.raises(NotFittedError):
+        check_is_fitted(simca)

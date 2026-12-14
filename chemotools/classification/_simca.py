@@ -114,6 +114,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         "n_jobs": [Integral, None],
     }
 
+    def __sklearn_is_fitted__(self):
+        """Return whether all class estimators have been fitted."""
+        return hasattr(self, "estimators_")
+
     def __sklearn_tags__(self):
         """Return scikit-learn estimator tags.
 
