@@ -186,7 +186,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             )
 
         # Allow y to be multioutput
-        X, y = validate_data(self, X, y, multi_output=True)
+        # Validate on a estimator clone to avoid writing metadata before fitting models
+        schema = clone(self)
+        X, y = validate_data(schema, X, y, multi_output=True)
 
         check_classification_targets(y)
 
@@ -199,33 +201,48 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         if y.shape[1] == 0 or not np.any(y == 1, axis=0).all():
             raise ValueError("Every class must have at least one training sample.")
 
-        self.classes_ = np.arange(y.shape[1])
+        classes = np.arange(y.shape[1])
 
         # Validate number of classes
         if self.class_names is None or len(self.class_names) == 0:
-            self.class_names_ = np.array(self.classes_, dtype=object)
+            class_names = np.array(classes, dtype=object)
         else:
-            self.class_names_ = np.array(self.class_names, dtype=object)
+            class_names = np.array(self.class_names, dtype=object)
 
-        if self.class_names_.shape != self.classes_.shape:
+        if class_names.shape != classes.shape:
             raise ValueError("class_names must contain one name per target column.")
 
-        if len(set(self.class_names_)) != len(self.classes_):
+        if len(set(class_names)) != len(classes):
             raise ValueError("class_names must be unique")
 
         # 2. Set attributes
-        self.class_count_ = np.count_nonzero(y, axis=0)
-        self.n_classes_ = y.shape[1]
+        class_count = np.count_nonzero(y, axis=0)
+        n_classes = y.shape[1]
 
         # 3. Clone and estimate
-        self.estimators_ = Parallel(n_jobs=self.n_jobs)(
+        estimators = Parallel(n_jobs=self.n_jobs)(
             delayed(self._fit_class_model)(
                 self.estimator,
                 X,
                 y[:, k] == 1,
             )
-            for k in self.classes_
+            for k in classes
         )
+
+        # Publish the feature count only after all class models fit successfully.
+        self.classes_ = classes
+        self.class_names_ = class_names
+        self.class_count_ = class_count
+        self.n_classes_ = n_classes
+        self.estimators_ = estimators
+        self.n_features_in_ = schema.n_features_in_
+
+        if hasattr(schema, "feature_names_in_"):
+            # Use the feature names from this fit.
+            self.feature_names_in_ = schema.feature_names_in_
+        elif hasattr(self, "feature_names_in_"):
+            # Clear feature names from previous fits
+            del self.feature_names_in_
 
         return self
 

@@ -1,6 +1,7 @@
 """Tests for the SIMCA classifier."""
 
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.base import clone
 from sklearn.covariance import EllipticEnvelope
@@ -364,3 +365,22 @@ def test_invalid_targets_after_validation(class_data):
 
     with pytest.raises(NotFittedError):
         check_is_fitted(simca)
+
+
+def test_failed_first_fit_leaves_no_feature_metadata(class_data):
+    # Arrange
+    X, y = class_data
+    X_named = pd.DataFrame(X, columns=["a", "b", "c", "d"])
+    y[:, 1] = 0
+
+    # Act
+    simca = SIMCA(OneClassPCA())
+
+    # Assert
+    with pytest.raises(
+        ValueError, match="Every class must have at least one training sample"
+    ):
+        simca.fit(X_named, y)
+
+    assert not hasattr(simca, "n_features_in_")
+    assert not hasattr(simca, "feature_names_in_")
