@@ -154,7 +154,7 @@ class TestSIMCAFunctionality:
         assert clf.n_classes_ == 2
         assert clf.n_features_in_ == X.shape[1]
         np.testing.assert_array_equal(clf.classes_, [0, 1])
-        np.testing.assert_array_equal(clf.class_names_, names or [0, 1])
+        np.testing.assert_array_equal(clf.class_names_, names or ["class_0", "class_1"])
         np.testing.assert_array_equal(clf.class_count_, y.sum(axis=0))
         for model, reference in zip(clf.estimators_, references):
             np.testing.assert_allclose(model.mean_, reference.mean_)
@@ -225,7 +225,7 @@ class TestSIMCAFunctionality:
         # Assert
         assert predictions.shape == (len(X), 1)
         assert clf.n_classes_ == 1
-        assert clf.get_class_model(0) is clf.estimators_[0]
+        assert clf.get_class_model("class_0") is clf.estimators_[0]
         np.testing.assert_array_equal(predictions, reference.predict(X))
         np.testing.assert_allclose(
             clf.score_samples(X_input), reference.score_samples(X)
@@ -292,7 +292,7 @@ class TestSIMCAValidation:
 class TestSIMCAModelManagement:
     @pytest.mark.parametrize(
         ("name", "expected_name"),
-        [(None, 2), ("", 2), ("C", "C"), (np.int64(42), 42)],
+        [(None, "2"), ("", "2"), ("C", "C"), ("42", "42")],
     )
     def test_add_class_and_refit(self, class_data, name, expected_name):
         # Arrange
@@ -310,7 +310,7 @@ class TestSIMCAModelManagement:
         assert result is clf
         assert all(clf.estimators_[k] is model for k, model in enumerate(old_models))
         assert clf.n_classes_ == 3
-        assert clf.class_names_.tolist() == [0, 1, expected_name]
+        assert clf.class_names_.tolist() == ["class_0", "class_1", expected_name]
         assert clf.get_class_model(expected_name) is clf.estimators_[-1]
         np.testing.assert_array_equal(clf.classes_, [0, 1, 2])
         assert clf.class_names is None
@@ -330,7 +330,7 @@ class TestSIMCAModelManagement:
         # Assert
         assert clf.n_classes_ == len(clf.estimators_) == 2
         np.testing.assert_array_equal(clf.classes_, [0, 1])
-        np.testing.assert_array_equal(clf.class_names_, [0, 1])
+        np.testing.assert_array_equal(clf.class_names_, ["class_0", "class_1"])
         np.testing.assert_array_equal(clf.class_count_, [60, 60])
         np.testing.assert_allclose(clf.decision_function(X), old_decisions)
 
@@ -341,18 +341,20 @@ class TestSIMCAModelManagement:
             ("default_collision", ValueError, "already exists"),
             ("features", ValueError, "features"),
             ("empty_string_collision", ValueError, "already exists"),
-            ("list_name", TypeError, "string or an integer"),
+            ("list_name", TypeError, "Each class name must be a string."),
         ],
     )
     def test_failed_addition_preserves_state(self, class_data, case, error, message):
         # Arrange
         X, y = class_data
-        clf = SIMCA(OneClassPCA(n_components=1), class_names=[0, 2]).fit(X, y)
+        clf = SIMCA(
+            OneClassPCA(n_components=1), class_names=["class_0", "class_2"]
+        ).fit(X, y)
         old_models = clf.estimators_.copy()
         old_decisions = clf.decision_function(X)
         X_new = X[:60, :3] if case == "features" else X[:60]
         name = {
-            "duplicate": 2,
+            "duplicate": "class_2",
             "default_collision": None,
             "features": "C",
             "empty_string_collision": "",
@@ -367,7 +369,7 @@ class TestSIMCAModelManagement:
         assert all(clf.estimators_[k] is model for k, model in enumerate(old_models))
         assert clf.n_features_in_ == X.shape[1]
         np.testing.assert_array_equal(clf.classes_, [0, 1])
-        np.testing.assert_array_equal(clf.class_names_, [0, 2])
+        np.testing.assert_array_equal(clf.class_names_, ["class_0", "class_2"])
         np.testing.assert_array_equal(clf.class_count_, [60, 60])
         np.testing.assert_allclose(clf.decision_function(X), old_decisions)
 

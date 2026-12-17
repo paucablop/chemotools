@@ -24,9 +24,9 @@ from sklearn.utils.validation import check_is_fitted, validate_data
 
 
 def _validate_class_name(name: object) -> None:
-    """Validate class names are strings or integers"""
-    if isinstance(name, (bool, np.bool_)) or not isinstance(name, (str, Integral)):
-        raise TypeError("Each class name must be a string or an integer.")
+    """Validate class names are strings"""
+    if isinstance(name, (bool, np.bool_)) or not isinstance(name, str):
+        raise TypeError("Each class name must be a string.")
 
 
 def _validate_detector_type(estimator: BaseEstimator) -> None:
@@ -51,10 +51,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         ``predict(X)`` for new observations. Predictions of 1 indicate
         membership. Cloned per class; the supplied estimator is unchanged.
 
-    class_names : list of str or int or None, default=None
+    class_names : list of str or None, default=None
         Unique names in target-column order. None or an empty list uses
         integer class indices. Used for label prediction and model lookup,
-        not the binary output of :meth:`predict`.
+        not the binary output of :meth:`predict`. TODO: fix description
 
     estimators : List estimator objects or None
         List of estimators
@@ -85,7 +85,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         ``n_classes_`` to determine their number.
 
     class_names_ : ndarray of shape (n_classes,)
-        Supplied names or integer indices, output-column order.
+        Supplied names, output-column order.
 
     class_count_ : ndarray of shape (n_classes,)
         number of training samples per class, in output-column order.
@@ -174,7 +174,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     def __init__(
         self,
         estimator: BaseEstimator,
-        class_names: Sequence[str | int] | None = None,
+        class_names: Sequence[str] | None = None,
         *,
         estimators: None = None,
         n_jobs: int | None = None,
@@ -186,16 +186,16 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         estimator: None = None,
         class_names: None = None,
         *,
-        estimators: Sequence[tuple[str | int, BaseEstimator]],
+        estimators: Sequence[tuple[str, BaseEstimator]],
         n_jobs: int | None = None,
     ): ...
 
     def __init__(
         self,
         estimator: BaseEstimator | None = None,
-        class_names: Sequence[str | int] | None = None,
+        class_names: Sequence[str] | None = None,
         *,
-        estimators: Sequence[tuple[str | int, BaseEstimator]] | None = None,
+        estimators: Sequence[tuple[str, BaseEstimator]] | None = None,
         n_jobs: int | None = None,
     ):
         """Initialize SIMCA; see the class docstring for parameters."""
@@ -365,12 +365,12 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         """
         return self.fit(X, y).predict_labels(X)
 
-    def get_class_model(self, class_name: str | int) -> BaseEstimator:
+    def get_class_model(self, class_name: str) -> BaseEstimator:
         """Retrieve a fitted model by class name.
 
         Parameters
         ----------
-        class_name : str, int or None
+        class_name : str or None
             Name in ``class_names_``, or an integer index if names were omitted.
 
         Returns
@@ -401,7 +401,13 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         return self.estimators_[np.where(self.class_names_ == class_name)[0][0]]
 
-    def add_model(self, X: NDArray, class_name: str | int | None = None) -> "SIMCA":
+    def add_model(
+        self,
+        X: NDArray,
+        class_name: str | None = None,
+        *,
+        estimator: BaseEstimator | None = None,
+    ) -> "SIMCA":
         """Append a class model without refitting existing models.
 
         Fit a clone of ``estimator`` to all supplied samples.
@@ -412,9 +418,12 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             New class members, with the same features and order as in
             :meth:`fit`.
 
-        class_name : str, int or None, default=None
+        class_name : str or None, default=None
             New class name. None or an empty string uses the next zero-based
             class index. The resolved name must not already exist.
+
+        estimator : BaseEstimator or None, default=None
+            New estimator to fit.
 
         Returns
         -------
@@ -452,13 +461,19 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             self, X, y="no_validation", ensure_2d=True, reset=False, copy=True
         )
 
+        # Resolve estimator
+        if estimator is None:
+            if self.estimator is not None:
+                estimator = self.estimator
+            else:
+                raise ValueError("A valid BaseEstimator must be provided")
+
         # Validate estimator
-        # Require an outlier detector that can predict new observations.
-        _validate_detector_type(self.estimator)
+        _validate_detector_type(estimator)
 
         # Resolve new class name
         if class_name is None or (isinstance(class_name, str) and class_name == ""):
-            new_class_name = self.n_classes_
+            new_class_name = f"class_{self.n_classes_}"
         else:
             _validate_class_name(class_name)
             new_class_name = class_name
@@ -466,8 +481,8 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         if new_class_name in self.class_names_:
             raise ValueError(f"Class name {new_class_name!r} already exists")
 
-        # Clone and fit a new estimator
-        estimator = clone(self.estimator)
+        # Fit & clone the estimator
+        estimator = clone(estimator)
         estimator.fit(X)
 
         # Update attributes
@@ -554,14 +569,17 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             estimators = [self.estimator for _ in classes]
             # Case 1: class names are provided
             if self.class_names is None or len(self.class_names) == 0:
-                class_names = classes
+                class_names = np.array([f"class_{i}" for i in classes], dtype=str)
             # Case 2: class names are not provided
             else:
-                class_names = np.array(self.class_names)
+                class_names = np.array(self.class_names, dtype=str)
 
         # Named mode: self.estimators is provided
-        else:
+        # Done as an if statement to help the type checker
+        if self.estimators is not None:
             class_names, estimators = zip(*self.estimators)
+            class_names = np.array(class_names, dtype=str)
+            estimators = list(estimators)
 
         # Validate class_names
         for name in class_names:
