@@ -282,7 +282,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         X = validate_data(self, X, ensure_2d=True, reset=False)
 
         return np.column_stack(
-            [estimator.predict(X) == 1 for estimator in self.estimators_]
+            [estimator.predict(X.copy()) == 1 for estimator in self.estimators_]
         ).astype(int)
 
     def predict_labels(self, X: NDArray) -> list:
@@ -359,6 +359,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             If ``class_name`` is not present in ``class_names_``.
         """
         check_is_fitted(self, "estimators_")
+        _validate_class_name(class_name)
         if class_name not in self.class_names_:
             raise ValueError(
                 f"Selected class: {class_name} not in model classes. "
@@ -415,12 +416,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         # Validate data
         X = validate_data(
-            self,
-            X,
-            y="no_validation",
-            ensure_2d=True,
-            reset=False,
-            dtype=np.float64,
+            self, X, y="no_validation", ensure_2d=True, reset=False, copy=True
         )
 
         # Validate estimator
@@ -472,7 +468,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         X = validate_data(self, X, reset=False)
 
         return np.column_stack(
-            [estimator.decision_function(X) for estimator in self.estimators_]
+            [estimator.decision_function(X.copy()) for estimator in self.estimators_]
         )
 
     @available_if(lambda self: hasattr(self.estimator, "score_samples"))
@@ -496,9 +492,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         X = validate_data(self, X, reset=False)
 
         return np.column_stack(
-            [estimator.score_samples(X) for estimator in self.estimators_]
+            [estimator.score_samples(X.copy()) for estimator in self.estimators_]
         )
 
-    def _fit_class_model(self, estimator, X, mask):
+    @staticmethod
+    def _fit_class_model(estimator, X, mask):
         """Clone and fit an estimator to the samples selected by the mask."""
         return clone(estimator).fit(X[mask, :])
