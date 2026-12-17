@@ -54,12 +54,14 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
     Attributes
     ----------
-    classes_ : ndarray of shape (n_classes,)
-        Zero-based class indices in target-column order, followed by any
-        classes appended with :meth:`add_model`.
+    classes_ : ndarray of shape (max(2, n_classes_),)
+        For one modeled class, contains the membership labels ``[0, 1]``
+        (rejected, accepted). For two or more modeled classes, contains
+        their zero-based indices in output-column order.
+        Use ``class_names_`` to identify the modeled class for each output column.
 
     estimators_ : list of estimator objects
-        One fitted estimator per class, ordered as ``classes_``.
+        One fitted estimator per class, in output-column order.
 
     class_names_ : ndarray of shape (n_classes,)
         Supplied names or integer indices, ordered as ``classes_``.
@@ -242,7 +244,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         )
 
         # Publish the feature count only after all class models fit successfully.
-        self.classes_ = classes
+        self.classes_ = np.arange(max(2, len(estimators)))
         self.class_names_ = class_names
         self.class_count_ = class_count
         self.n_classes_ = n_classes
@@ -269,7 +271,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         Returns
         -------
         memberships : ndarray of shape (n_samples, n_classes), dtype=int
-            Membership indicators in ``classes_`` order: 1 where a class
+            Membership indicators in ``class_names_`` order: 1 where a class
             model predicts 1, otherwise 0. Multiple or no classes may match.
         """
         check_is_fitted(self, "estimators_")
@@ -433,7 +435,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         # Update attributes
         self.estimators_.append(estimator)
-        self.classes_ = np.append(self.classes_, len(self.classes_))
+        self.classes_ = np.arange(max(2, len(self.estimators_)))
         self.class_names_ = np.append(self.class_names_, new_class_name)
         self.class_count_ = np.append(self.class_count_, X.shape[0])
         self.n_classes_ += 1
@@ -455,7 +457,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         Returns
         -------
         decisions : ndarray of shape (n_samples, n_classes)
-            Values in ``classes_`` order, using the underlying estimator's
+            Values in ``class_names_`` order, using the underlying estimator's
             scale and threshold. Not class probabilities.
         """
         check_is_fitted(self, "estimators_")
@@ -479,7 +481,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         Returns
         -------
         scores : ndarray of shape (n_samples, n_classes)
-            Scores in ``classes_`` order, on the underlying estimator's scale.
+            Scores in ``class_names_`` order, on the underlying estimator's scale.
             Not probabilities or necessarily comparable across classes.
         """
         check_is_fitted(self, "estimators_")

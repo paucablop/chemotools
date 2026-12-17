@@ -1,13 +1,13 @@
 """Tests for the SIMCA classifier."""
 
 import numpy as np
-import pandas as pd
 import pytest
 from sklearn.base import clone
 from sklearn.covariance import EllipticEnvelope
 from sklearn.ensemble import IsolationForest
 from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import SGDOneClassSVM
+from sklearn.metrics import average_precision_score, get_scorer, roc_auc_score
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -62,6 +62,65 @@ class TestSklearnCompatibility:
             estimator,
             expected_failed_checks=expected_failed_checks(estimator),
         )
+
+    def test_single_material_roc_auc_scorer_agrees_with_direct_auc(self):
+        rng = np.random.default_rng(42)
+        X_train = rng.normal(0, 1, (40, 4))
+        y_train = np.ones((len(X_train), 1), dtype=int)
+
+        X_members = rng.normal(0, 1, (20, 4))
+        X_nonmembers = rng.normal(8, 1, (20, 4))
+        X_test = np.vstack([X_members, X_nonmembers])
+        y_test = np.repeat([1, 0], [len(X_members), len(X_nonmembers)])
+
+        clf = SIMCA(OneClassPCA(n_components=1)).fit(X_train, y_train)
+
+        direct_auc = roc_auc_score(y_test, clf.decision_function(X_test)[:, 0])
+        scorer_auc = get_scorer("roc_auc")(clf, X_test, y_test)
+
+        assert direct_auc > 0.9
+        assert scorer_auc == pytest.approx(direct_auc)
+
+    def test_single_class_average_precision_scorer_agrees_with_direct_metric(self):
+        rng = np.random.default_rng(42)
+        X_train = rng.normal(0, 1, (40, 4))
+        y_train = np.ones((len(X_train), 1), dtype=int)
+
+        X_members = rng.normal(0, 1, (20, 4))
+        X_nonmembers = rng.normal(8, 1, (20, 4))
+        X_test = np.vstack([X_members, X_nonmembers])
+        y_test = np.repeat([1, 0], [len(X_members), len(X_nonmembers)])
+
+        clf = SIMCA(OneClassPCA(n_components=1)).fit(X_train, y_train)
+
+        direct_average_precision = average_precision_score(
+            y_test, clf.decision_function(X_test)[:, 0]
+        )
+        scorer_average_precision = get_scorer("average_precision")(clf, X_test, y_test)
+
+        assert direct_average_precision > 0.9
+        assert scorer_average_precision == pytest.approx(direct_average_precision)
+
+    def test_adding_second_material_preserves_first_model(self, class_data):
+        X, y = class_data
+        clf = SIMCA(OneClassPCA(n_components=1), class_names=["A"]).fit(X, y[:, :1])
+
+        original_a = clf.get_class_model("A")
+        predictions_before = clf.predict(X)
+        decisions_before = clf.decision_function(X)
+
+        clf.add_model(X[y[:, 1] == 1], class_name="B")
+
+        predictions_after = clf.predict(X)
+        decisions_after = clf.decision_function(X)
+
+        assert clf.n_classes_ == len(clf.estimators_) == 2
+        np.testing.assert_array_equal(clf.class_names_, ["A", "B"])
+        np.testing.assert_array_equal(clf.classes_, [0, 1])
+        assert clf.get_class_model("A") is original_a
+        assert predictions_after.shape == decisions_after.shape == (len(X), 2)
+        np.testing.assert_array_equal(predictions_after[:, :1], predictions_before)
+        np.testing.assert_allclose(decisions_after[:, :1], decisions_before)
 
 
 @pytest.fixture
@@ -330,6 +389,7 @@ class TestSIMCAModelManagement:
 
     def test_failed_first_fit_leaves_no_feature_metadata(self, class_data):
         # Arrange
+        pd = pytest.importorskip("pandas")
         X, y = class_data
         X_named = pd.DataFrame(X, columns=["a", "b", "c", "d"])
         y[:, 1] = 0
@@ -349,6 +409,7 @@ class TestSIMCAModelManagement:
     def test_failed_refit_preserves_previous_fit(self, class_data):
         # Arrange
         # Data for the first fit
+        pd = pytest.importorskip("pandas")
         X, y_a = class_data
         X_named_a = pd.DataFrame(X, columns=["a", "b", "c", "d"])
 
