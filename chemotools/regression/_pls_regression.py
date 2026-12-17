@@ -234,6 +234,15 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
         "dtype": "no_validation",
     }
 
+    # Fitted attributes that ikpls sets in fit, declared for the type checker.
+    # x_scores_ is always an array after fit (fit computes it for algorithm 2);
+    # the standard deviations are None when scale=False.
+    x_scores_: np.ndarray
+    x_mean_: np.ndarray
+    y_mean_: np.ndarray
+    x_std_: np.ndarray | None
+    y_std_: np.ndarray | None
+
     def __init__(
         self,
         n_components: int = 2,
@@ -311,7 +320,7 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
 
         # The inner PLS centers/scales X and y IN PLACE when copy=False, so
         # snapshot the raw inputs first. Both the score computation (algorithm 2
-        # re-projects via transform) and the variance normalization re-apply
+        # projects X onto x_rotations_) and the variance normalization re-apply
         # the fitted preprocessing, so they must start from the original data, not
         # data already preprocessed in place. With copy=True the inputs are left
         # untouched, so no snapshot is needed.
@@ -323,25 +332,18 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
 
         super().fit(X, y)
 
-        # ikpls stores the training X-scores in inner_.T for algorithm 1 only
-        # (algorithm 2 leaves it None), so recompute them there. Use the inner
-        # model's own transform (not super().transform) so this internal recompute
-        # does not re-run scikit-learn's feature-name check: with copy=False X_raw
-        # is a label-stripped snapshot, which would otherwise emit a spurious "X
-        # does not have valid feature names" warning for a DataFrame input.
-        # np.asarray/np.copy so x_scores_ is a fresh array that never aliases the
-        # inner model's stored T.
-        self.x_scores_ = (
-            np.asarray(
-                self.inner_.transform(
-                    X=np.asarray(X_raw, dtype=self.dtype),
-                    n_components=self.n_components_,
-                )
-            )
-            if self.algorithm == 2
-            # inner_.T is the stored X-scores (non-None) in the algorithm-1 branch.
-            else np.copy(self.inner_.T)
-        )
+        # ikpls sets x_scores_ to the training X-scores that algorithm 1 computes
+        # during the fit. Algorithm 2 leaves it None, so compute it here from the
+        # fitted mean, standard deviation and rotations. Not via transform: with
+        # copy=False X_raw is a label-stripped snapshot, so scikit-learn's
+        # feature-name check would emit a spurious "X does not have valid feature
+        # names" warning for a DataFrame input.
+        if self.x_scores_ is None:
+            X_preprocessed = np.array(X_raw, dtype=self.dtype)
+            X_preprocessed -= self.x_mean_
+            if self.scale:
+                X_preprocessed /= self.x_std_
+            self.x_scores_ = X_preprocessed @ self.x_rotations_
 
         # Calculate explained variance ratios automatically (from the raw inputs)
         (
@@ -438,12 +440,11 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
         y = np.atleast_2d(y_array).T if y_array.ndim == 1 else y_array
 
         # Apply the fitted preprocessing
-        inner = self.inner_
-        X_centered = X - inner.X_mean
-        y_centered = y - inner.Y_mean
+        X_centered = X - self.x_mean_
+        y_centered = y - self.y_mean_
         if self.scale:
-            X_centered /= inner.X_std
-            y_centered /= inner.Y_std
+            X_centered /= self.x_std_
+            y_centered /= self.y_std_
 
         # Component sums of squares from squared score and loading norms.
         scores_ss = np.sum(self.x_scores_**2, axis=0)
