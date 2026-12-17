@@ -64,13 +64,20 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     Attributes
     ----------
     classes_ : ndarray of shape (max(2, n_classes_),)
-        For one modeled class, contains the membership labels ``[0, 1]``
-        (rejected, accepted). For two or more modeled classes, contains
-        their zero-based indices in output-column order.
-        Use ``class_names_`` to identify the modeled class for each output column.
+        Class labels following scikit-learn's binary and multilabel
+        classification conventions.
 
-    estimators_ : list of estimator objects
-        One fitted estimator per class, in output-column order.
+        When a single class is modeled, membership is treated as a binary
+        classification problem. In this case ``classes_`` contains the two
+        possible membership outcomes, ``[0, 1], representing rejection and
+        acceptance, respectively.
+
+        When two or more classes are modeled, membership is treated as a
+        multilabel classification problem. In this case, ``classes_`` contains
+        the zero-based indices of the modeled classes, in output-column order.
+
+        In both cases, use ``class_names_`` to identify the modeled classes and
+        ``n_classes_`` to determine their number.
 
     class_names_ : ndarray of shape (n_classes,)
         Supplied names or integer indices, ordered as ``classes_``.
@@ -78,15 +85,18 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     class_count_ : ndarray of shape (n_classes,)
         Training sample counts, ordered as ``classes_``.
 
+    estimators_ : list of estimator objects
+        One fitted estimator per class, in output-column order.
+
+    feature_names_in_ : ndarray of shape (n_features_in_,)
+        Feature names seen during :meth:`fit`, defined only when all names
+        are strings.
+
     n_classes_ : int
         Number of fitted class models.
 
     n_features_in_ : int
         Number of features seen during :meth:`fit`.
-
-    feature_names_in_ : ndarray of shape (n_features_in_,)
-        Feature names seen during :meth:`fit`, defined only when all names
-        are strings.
 
 
     See Also
@@ -248,6 +258,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         )
 
         # Publish the feature count only after all class models fit successfully.
+        # A single membership column represents a binary classification
+        # problem with two poissible outcomes (rejected or accepted).
+        # Multiple columns represent a multilabel classification problem.
         self.classes_ = np.arange(max(2, len(estimators)))
         self.class_names_ = class_names
         self.class_count_ = class_count
