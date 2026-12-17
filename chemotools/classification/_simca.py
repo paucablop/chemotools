@@ -27,6 +27,15 @@ def _validate_class_name(name: object) -> None:
         raise TypeError("Each class name must be a string or an integer.")
 
 
+def _validate_valid_detector(estimator: BaseEstimator) -> None:
+    """Validate that the model type is a valid outlier detector"""
+    # Require an outlier detector that can predict new observations.
+    if not is_outlier_detector(estimator) or not callable(
+        getattr(estimator, "predict", None)
+    ):
+        raise TypeError("estimator must be an outlier detector supporting predict(X).")
+
+
 class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     """Generalized Soft Independent Modeling of Class Analogy (SIMCA) classifier.
 
@@ -189,12 +198,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         self._validate_params()
 
         # Require an outlier detector that can predict new observations.
-        if not is_outlier_detector(self.estimator) or not callable(
-            getattr(self.estimator, "predict", None)
-        ):
-            raise TypeError(
-                "estimator must be an outlier detector supporting predict(X)."
-            )
+        _validate_valid_detector(self.estimator)
 
         # Allow y to be multioutput
         # Validate on a estimator clone to avoid writing metadata before fitting models
@@ -418,6 +422,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             reset=False,
             dtype=np.float64,
         )
+
+        # Validate estimator
+        # Require an outlier detector that can predict new observations.
+        _validate_valid_detector(self.estimator)
 
         # Resolve new class name
         if class_name is None or (isinstance(class_name, str) and class_name == ""):

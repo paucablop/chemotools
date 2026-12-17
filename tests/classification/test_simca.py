@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 from sklearn.base import clone
+from sklearn.cluster import KMeans
 from sklearn.covariance import EllipticEnvelope
 from sklearn.ensemble import IsolationForest
 from sklearn.exceptions import NotFittedError
@@ -441,6 +442,37 @@ class TestSIMCAModelManagement:
         np.testing.assert_array_equal(simca.predict(X_named_a), predictions_a)
         assert len(simca.estimators_) == len(models_a)
         assert all(current is old for current, old in zip(simca.estimators_, models_a))
+
+    def test_unvalid_model_raises_error(self, class_data):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(estimator=KMeans())
+
+        # Act & Assert
+        with pytest.raises(TypeError, match="estimator must be an outlier detector"):
+            simca.fit(X, y)
+
+    def test_add_model_rejects_invalid_detector_after_set_params(self, class_data):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(estimator=OneClassPCA())
+        simca.fit(X, y)
+        models_before = tuple(simca.estimators_)
+        names_before = simca.class_names_.copy()
+        predictions_before = simca.predict(X)
+
+        # Act
+        simca.set_params(estimator=KMeans())
+
+        # Assert
+        with pytest.raises(TypeError, match="estimator must be an outlier detector"):
+            simca.add_model(X, "new")
+        assert len(simca.estimators_) == len(models_before)
+        assert all(
+            current is old for current, old in zip(simca.estimators_, models_before)
+        )
+        np.testing.assert_array_equal(simca.class_names_, names_before)
+        np.testing.assert_array_equal(simca.predict(X), predictions_before)
 
 
 class TestSIMCAIntegration:
