@@ -22,7 +22,7 @@ from sklearn.utils.validation import check_is_fitted, validate_data
 
 
 def _validate_class_name(name: object) -> None:
-    """Validate class names are strings of ints"""
+    """Validate class names are strings or integers"""
     if isinstance(name, (bool, np.bool_)) or not isinstance(name, (str, Integral)):
         raise TypeError("Each class name must be a string or an integer.")
 
@@ -69,7 +69,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         When a single class is modeled, membership is treated as a binary
         classification problem. In this case ``classes_`` contains the two
-        possible membership outcomes, ``[0, 1], representing rejection and
+        possible membership outcomes, ``[0, 1]``, representing rejection and
         acceptance, respectively.
 
         When two or more classes are modeled, membership is treated as a
@@ -80,10 +80,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         ``n_classes_`` to determine their number.
 
     class_names_ : ndarray of shape (n_classes,)
-        Supplied names or integer indices, ordered as ``classes_``.
+        Supplied names or integer indices, output-column order.
 
     class_count_ : ndarray of shape (n_classes,)
-        Training sample counts, ordered as ``classes_``.
+        number of training samples per class, in output-column order.
 
     estimators_ : list of estimator objects
         One fitted estimator per class, in output-column order.
@@ -211,7 +211,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         _validate_valid_detector(self.estimator)
 
         # Allow y to be multioutput
-        # Validate on a estimator clone to avoid writing metadata before fitting models
+        # Validate on an estimator clone to avoid writing metadata before fitting models
         schema = clone(self)
         X, y = validate_data(schema, X, y, multi_output=True)
 
@@ -259,7 +259,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         # Publish the feature count only after all class models fit successfully.
         # A single membership column represents a binary classification
-        # problem with two poissible outcomes (rejected or accepted).
+        # problem with two possible outcomes (rejected or accepted).
         # Multiple columns represent a multilabel classification problem.
         self.classes_ = np.arange(max(2, len(estimators)))
         self.class_names_ = class_names
@@ -349,7 +349,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         """
         return self.fit(X, y).predict_labels(X)
 
-    def get_class_model(self, class_name: str | int | None = None) -> BaseEstimator:
+    def get_class_model(self, class_name: str | int) -> BaseEstimator:
         """Retrieve a fitted model by class name.
 
         Parameters
@@ -370,6 +370,10 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         ValueError
             If ``class_name`` is not present in ``class_names_``.
+
+        TypeError
+            If ``class_name`` is not a string or an integer.
+            Booleans are not accepted
         """
         check_is_fitted(self, "estimators_")
         _validate_class_name(class_name)
