@@ -3,7 +3,9 @@
 # Author: Pau Cabaneros & Ruggero Guerrini
 # License: MIT
 
+from collections.abc import Sequence
 from numbers import Integral
+from typing import overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -27,7 +29,7 @@ def _validate_class_name(name: object) -> None:
         raise TypeError("Each class name must be a string or an integer.")
 
 
-def _validate_valid_detector(estimator: BaseEstimator) -> None:
+def _validate_detector_type(estimator: BaseEstimator) -> None:
     """Validate that the model type is a valid outlier detector"""
     # Require an outlier detector that can predict new observations.
     if not is_outlier_detector(estimator) or not callable(
@@ -44,7 +46,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
     Parameters
     ----------
-    estimator : estimator object
+    estimator : estimator object or None
         Scikit-learn-compatible outlier detector with ``fit(X)`` and
         ``predict(X)`` for new observations. Predictions of 1 indicate
         membership. Cloned per class; the supplied estimator is unchanged.
@@ -53,6 +55,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         Unique names in target-column order. None or an empty list uses
         integer class indices. Used for label prediction and model lookup,
         not the binary output of :meth:`predict`.
+
+    estimators : List estimator objects or None
+        List of estimators
 
     n_jobs : int or None, default=None
         Parallel jobs for :meth:`fit`, also used by :meth:`fit_predict_labels`.
@@ -139,8 +144,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     """
 
     _parameter_constraints = {
-        "estimator": [HasMethods(["predict"])],
+        "estimator": [HasMethods(["predict"]), None],
         "class_names": ["array-like", None],
+        "estimators": [Sequence, None],
         "n_jobs": [Integral, None],
     }
 
@@ -164,16 +170,38 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         tags.target_tags.two_d_labels = True
         return tags
 
+    @overload
     def __init__(
         self,
         estimator: BaseEstimator,
-        class_names: None | list = None,
+        class_names: Sequence[str | int] | None = None,
         *,
-        n_jobs: None | int = None,
+        estimators: None = None,
+        n_jobs: int | None = None,
+    ): ...
+
+    @overload
+    def __init__(
+        self,
+        estimator: None = None,
+        class_names: None = None,
+        *,
+        estimators: Sequence[tuple[str | int, BaseEstimator]],
+        n_jobs: int | None = None,
+    ): ...
+
+    def __init__(
+        self,
+        estimator: BaseEstimator | None = None,
+        class_names: Sequence[str | int] | None = None,
+        *,
+        estimators: Sequence[tuple[str | int, BaseEstimator]] | None = None,
+        n_jobs: int | None = None,
     ):
         """Initialize SIMCA; see the class docstring for parameters."""
         self.estimator = estimator
         self.class_names = class_names
+        self.estimators = estimators
         self.n_jobs = n_jobs
 
     def fit(self, X: NDArray, y: NDArray) -> "SIMCA":
@@ -207,8 +235,8 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         # Validate parameters
         self._validate_params()
 
-        # Require an outlier detector that can predict new observations.
-        _validate_valid_detector(self.estimator)
+        # Validate constructor configuration
+        self._validate_constructor_configuration()
 
         # Allow y to be multioutput
         # Validate on an estimator clone to avoid writing metadata before fitting models
@@ -229,19 +257,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         classes = np.arange(y.shape[1])
 
         # Validate number of classes
-        if self.class_names is None or len(self.class_names) == 0:
-            class_names = np.array(classes, dtype=object)
-        else:
-            class_names = np.array(self.class_names, dtype=object)
-
-        if class_names.shape != classes.shape:
-            raise ValueError("class_names must contain one name per target column.")
-
-        for name in class_names:
-            _validate_class_name(name)
-
-        if len(set(class_names)) != len(classes):
-            raise ValueError("class_names must be unique")
+        class_names, estimators = self._resolve_estimators(n_classes=y.shape[1])
 
         # 2. Set attributes
         class_count = np.count_nonzero(y, axis=0)
@@ -250,7 +266,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         # 3. Clone and estimate
         estimators = Parallel(n_jobs=self.n_jobs)(
             delayed(self._fit_class_model)(
-                self.estimator,
+                estimators[k],
                 X,
                 y[:, k] == 1,
             )
@@ -438,7 +454,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         # Validate estimator
         # Require an outlier detector that can predict new observations.
-        _validate_valid_detector(self.estimator)
+        _validate_detector_type(self.estimator)
 
         # Resolve new class name
         if class_name is None or (isinstance(class_name, str) and class_name == ""):
@@ -516,3 +532,51 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     def _fit_class_model(estimator, X, mask):
         """Clone and fit an estimator to the samples selected by the mask."""
         return clone(estimator).fit(X[mask, :])
+
+    def _validate_constructor_configuration(self) -> None:
+        """Validate the right constructor configuration"""
+        if (self.estimator is None) == (self.estimators is None):
+            raise ValueError("Provide exactly of of 'estimator or 'estimators'.")
+
+        if self.estimators is not None:
+            if self.class_names is not None:
+                raise ValueError("With 'estimators', omit 'class_names'.")
+            if not self.estimators:
+                raise ValueError("'estimators' must contain at least one pair.")
+
+    def _resolve_estimators(
+        self, n_classes: int
+    ) -> tuple[NDArray, Sequence[BaseEstimator]]:
+        classes = np.arange(n_classes)
+
+        # Shared mode: self.estimator is provided
+        if self.estimator is not None:
+            estimators = [self.estimator for _ in classes]
+            # Case 1: class names are provided
+            if self.class_names is None or len(self.class_names) == 0:
+                class_names = classes
+            # Case 2: class names are not provided
+            else:
+                class_names = np.array(self.class_names)
+
+        # Named mode: self.estimators is provided
+        else:
+            class_names, estimators = zip(*self.estimators)
+
+        # Validate class_names
+        for name in class_names:
+            _validate_class_name(name)
+
+        # Validate estimators
+        for estimator in estimators:
+            _validate_detector_type(estimator)
+
+        # Validate number of names
+        if class_names.shape != classes.shape:
+            raise ValueError("class_names must contain one name per target column.")
+
+        # Validate uniqueness
+        if len(set(class_names)) != n_classes:
+            raise ValueError("class_names must be unique")
+
+        return class_names, estimators
