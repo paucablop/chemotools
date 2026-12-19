@@ -585,14 +585,26 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         """
         params = super().get_params(deep=deep)
 
-        if not deep or self.estimators is None:
+        entries = self.estimators
+        if (
+            not deep
+            or not isinstance(entries, Sequence)
+            or isinstance(entries, (str, bytes))
+        ):
             return params
 
-        for name, detector in self.estimators:
-            params[name] = detector
-            for key, value in detector.get_params(deep=True).items():
-                params[f"{name}__{key}"] = value
+        if not all(
+            isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str)
+            for pair in entries
+        ):
+            return params
 
+        for name, detector in entries:
+            params[name] = detector
+            get_detector_params = getattr(detector, "get_params", None)
+            if callable(get_detector_params):
+                for key, value in get_detector_params(deep=True).items():
+                    params[f"{name}__{key}"] = value
         return params
 
     @staticmethod

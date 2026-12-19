@@ -534,15 +534,25 @@ class TestSIMCAModelManagement:
     def test_estimaotr_named_parameters_discovery(self, class_data):
         # Arrange
         X, y = class_data
-        _ = SIMCA(
+        simca = SIMCA(
             estimators=[
-                ("A", OneClassPCA(n_components=2)),
-                ("B", OneClassPCA(n_components=3)),
+                (1),
+                (2),
             ]
         )
 
-        # Act & Assert
-        assert True
+        # Act
+        simca.set_params(
+            estimators=[
+                ("A", OneClassPCA(n_components=1)),
+                ("B", OneClassPCA(n_components=3)),
+            ]
+        )
+        deep = simca.get_params(deep=True)
+
+        # Assert
+        assert deep["A__n_components"] == 1
+        assert deep["B__n_components"] == 3
 
     def test_named_detector_parameters_are_discoverable_and_tunable(self):
         # Arrange
