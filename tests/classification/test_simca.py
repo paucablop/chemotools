@@ -578,7 +578,9 @@ class TestSIMCAModelManagement:
         assert detector_a.n_components == 1
         assert detector_b.n_components == 3
 
-    @pytest.mark.parametrize("name", ["estimator", "estimators", "n_jobs"])
+    @pytest.mark.parametrize(
+        "name", ["estimator", "estimators", "n_jobs", "class_names"]
+    )
     def test_colliding_named_detectors_with_simca_constructor(self, class_data, name):
         # Arrange
         X, y = class_data
@@ -588,12 +590,47 @@ class TestSIMCAModelManagement:
         deep_level_discovery = simca.get_params(deep=True)
 
         # Act & Assert
-        assert (
-            deep_level_discovery["estimators"] is shallow_level_discovery["estimators"]
-        )
+        assert deep_level_discovery[name] is shallow_level_discovery[name]
 
         with pytest.raises(ValueError, match="conflicts with"):
             simca.fit(X, y)
+
+    def test_replace_named_estimator(self):
+        # Arrange
+        detector_a = OneClassPCA(n_components=1)
+        detector_b = OneClassPCA(n_components=2)
+        replacement = OneClassPCA(n_components=3)
+
+        # Act
+        simca = SIMCA(estimators=[("A", detector_a), ("B", detector_b)])
+        simca.set_params(A=replacement)
+
+        # Assert
+        assert simca.get_params()["A"] is replacement
+        assert simca.get_params()["B"] is detector_b
+        assert simca.get_params()["A__n_components"] == 3
+
+    def test_replace_and_tune_named_estimator(self):
+        # Arrange
+        detector_a = OneClassPCA(n_components=1)
+        detector_b = OneClassPCA(n_components=2)
+        replacement = OneClassPCA(n_components=3)
+        simca = SIMCA(estimators=[("old", OneClassPCA())])
+
+        # Act
+        simca.set_params(
+            A__n_components=2,
+            A=replacement,
+            estimators=[("A", detector_a), ("B", detector_b)],
+        )
+
+        # Assert
+        params = simca.get_params()
+        assert params["A"] is replacement
+        assert params["A__n_components"] == 2
+        assert params["B"] is detector_b
+        assert detector_a.n_components == 1
+        assert "old" not in params
 
 
 class TestSIMCAIntegration:
@@ -660,3 +697,31 @@ class TestSIMCAIntegration:
         assert winner.get_class_model("A").components_.shape[0] == selected_rank
         assert winner.get_class_model("B").components_.shape[0] == 1
         assert simca.get_params()["A__n_components"] == 3
+
+    def test_gridsearchcv_detector_selection(self, class_data):
+        # Arrange
+        X, y = class_data
+        original = SGDOneClassSVM(random_state=0)
+        simca = SIMCA(
+            estimators=[
+                ("A", original),
+                ("B", OneClassPCA(n_components=1)),
+            ]
+        )
+
+        grid = {"A": [OneClassPCA(n_components=2), OneClassSVM()]}
+        cv = KFold(n_splits=5, shuffle=True, random_state=42)
+
+        # Act
+        gs = GridSearchCV(simca, param_grid=grid, cv=cv, error_score="raise")
+        gs.fit(X, y)
+
+        # Assert
+        tried = {type(params["A"]) for params in gs.cv_results_["params"]}
+        assert tried == {OneClassPCA, OneClassSVM}
+
+        winner = gs.best_estimator_
+        selected_detector = type(gs.best_params_["A"])
+        assert isinstance(winner.get_class_model("A"), selected_detector)
+        assert winner.get_class_model("B").components_.shape[0] == 1
+        assert simca.get_params()["A"] is original

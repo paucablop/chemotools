@@ -611,6 +611,31 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
                     params[f"{name}__{key}"] = value
         return params
 
+    def set_params(self, **params):
+        # 1. Replace the entire collection
+        if "estimators" in params:
+            self.estimators = params.pop("estimators")
+
+        # 2. Replace individual named estimators
+        if self.estimators is not None:
+            shallow = self.get_params(deep=False)
+            deep = self.get_params(deep=True)
+
+            replacements = {
+                name: params.pop(name)
+                for name in list(params)
+                if "__" not in name and name in deep and name not in shallow
+            }
+
+            if replacements:
+                self.estimators = [
+                    (name, replacements.get(name, detector))
+                    for name, detector in self.estimators
+                ]
+
+        # 3. Delegate remaining parameters to sklearn
+        return super().set_params(**params)
+
     @staticmethod
     def _fit_class_model(estimator, X, mask):
         """Clone and fit an estimator to the samples selected by the mask."""
@@ -657,7 +682,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             _validate_class_name(name)
             if self.estimators is not None and name in constructor_params:
                 raise ValueError(
-                    f"Estimator name {name!r} conflicts with a SIMCA constructor"
+                    f"Estimator name {name!r} conflicts with a SIMCA constructor "
                     "parameter. Use a different name."
                 )
 
