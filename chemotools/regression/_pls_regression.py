@@ -14,7 +14,6 @@ from typing import Tuple
 import numpy as np
 from ikpls.sklearn import PLS as _IkplsPLS
 from sklearn.utils._param_validation import Interval, Options
-from sklearn.utils.validation import validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
 
