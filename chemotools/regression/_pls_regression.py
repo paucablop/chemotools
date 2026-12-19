@@ -234,6 +234,15 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
         "dtype": "no_validation",
     }
 
+    # Fitted attributes that ikpls sets in fit, declared for the type checker.
+    # x_scores_ is always an array after fit (fit computes it for algorithm 2);
+    # the standard deviations are None when scale=False.
+    x_scores_: np.ndarray
+    x_mean_: np.ndarray
+    y_mean_: np.ndarray
+    x_std_: np.ndarray | None
+    y_std_: np.ndarray | None
+
     def __init__(
         self,
         n_components: int = 2,
@@ -310,11 +319,11 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
         self._validate_params()
 
         # The inner PLS centers/scales X and y IN PLACE when copy=False, so
-        # snapshot the raw inputs first. Both the score computation (algorithm 2
-        # re-projects via transform) and the variance normalization re-apply
-        # the fitted preprocessing, so they must start from the original data, not
-        # data already preprocessed in place. With copy=True the inputs are left
-        # untouched, so no snapshot is needed.
+        # snapshot the raw inputs first. The fitted preprocessing is applied once
+        # below, to the original data (not data already preprocessed in place), and
+        # both the score computation (algorithm 2) and the variance normalization
+        # use the result. With copy=True the inputs are left untouched, so no
+        # snapshot is needed.
         if self.copy:
             X_raw, y_raw = X, y
         else:
@@ -322,32 +331,22 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
             y_raw = np.array(y, dtype=self.dtype)
 
         super().fit(X, y)
+        X_preprocessed, y_preprocessed = self._preprocess(X_raw, y_raw)
 
-        # ikpls stores the training X-scores in inner_.T for algorithm 1 only
-        # (algorithm 2 leaves it None), so recompute them there. Use the inner
-        # model's own transform (not super().transform) so this internal recompute
-        # does not re-run scikit-learn's feature-name check: with copy=False X_raw
-        # is a label-stripped snapshot, which would otherwise emit a spurious "X
-        # does not have valid feature names" warning for a DataFrame input.
-        # np.asarray/np.copy so x_scores_ is a fresh array that never aliases the
-        # inner model's stored T.
-        self.x_scores_ = (
-            np.asarray(
-                self.inner_.transform(
-                    X=np.asarray(X_raw, dtype=self.dtype),
-                    n_components=self.n_components_,
-                )
-            )
-            if self.algorithm == 2
-            # inner_.T is the stored X-scores (non-None) in the algorithm-1 branch.
-            else np.copy(self.inner_.T)
-        )
+        # ikpls sets x_scores_ to the training X-scores that algorithm 1 computes
+        # during the fit. Algorithm 2 leaves it None, so compute it here by
+        # projecting the preprocessed training data onto x_rotations_. Not via
+        # transform: with copy=False X_raw is a label-stripped snapshot, so
+        # scikit-learn's feature-name check would emit a spurious "X does not have
+        # valid feature names" warning for a DataFrame input.
+        if self.x_scores_ is None:
+            self.x_scores_ = X_preprocessed @ self.x_rotations_
 
-        # Calculate explained variance ratios automatically (from the raw inputs)
+        # Calculate explained variance ratios automatically
         (
             self.explained_x_variance_ratio_,
             self.explained_y_variance_ratio_,
-        ) = self._calculate_explained_variance(X_raw, y_raw)
+        ) = self._calculate_explained_variance(X_preprocessed, y_preprocessed)
 
         return self
 
@@ -409,19 +408,36 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
         """
         return super().transform(X, y)
 
-    def _calculate_explained_variance(self, X, y) -> Tuple[np.ndarray, np.ndarray]:
+    def _preprocess(self, X, y) -> Tuple[np.ndarray, np.ndarray]:
+        """Apply the fitted centering and scaling to X and y."""
+        # Convert to arrays and ensure y is 2D (handles pandas DataFrame/Series).
+        X = np.asarray(X, dtype=self.dtype)
+        y_array = np.asarray(y, dtype=self.dtype)
+        y = np.atleast_2d(y_array).T if y_array.ndim == 1 else y_array
+
+        X_preprocessed = X - self.x_mean_
+        y_preprocessed = y - self.y_mean_
+        if self.scale:
+            X_preprocessed /= self.x_std_
+            y_preprocessed /= self.y_std_
+
+        return X_preprocessed, y_preprocessed
+
+    def _calculate_explained_variance(
+        self, X_preprocessed, y_preprocessed
+    ) -> Tuple[np.ndarray, np.ndarray]:
         """Calculate explained variance ratios from fitted scores and loadings.
 
-        Requires fitted training scores, loadings, and preprocessing statistics.
+        Requires fitted training scores and loadings.
         See the Notes section of :class:`PLSRegression` for the formulas and
         numerical caveats.
 
         Parameters
         ----------
-        X : array-like of shape (n_samples, n_features)
-            Original training predictors, before centering and scaling.
-        y : array-like of shape (n_samples,) or (n_samples, n_targets)
-            Original training responses, before centering and scaling.
+        X_preprocessed : ndarray of shape (n_samples, n_features)
+            Training predictors after the fitted centering and scaling.
+        y_preprocessed : ndarray of shape (n_samples, n_targets)
+            Training responses after the fitted centering and scaling.
 
         Returns
         -------
@@ -432,19 +448,6 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
             Fraction of total preprocessed Y variance explained by each
             component.
         """
-        # Convert to arrays and ensure y is 2D (handles pandas DataFrame/Series).
-        X = np.asarray(X, dtype=self.dtype)
-        y_array = np.asarray(y, dtype=self.dtype)
-        y = np.atleast_2d(y_array).T if y_array.ndim == 1 else y_array
-
-        # Apply the fitted preprocessing
-        inner = self.inner_
-        X_centered = X - inner.X_mean
-        y_centered = y - inner.Y_mean
-        if self.scale:
-            X_centered /= inner.X_std
-            y_centered /= inner.Y_std
-
         # Component sums of squares from squared score and loading norms.
         scores_ss = np.sum(self.x_scores_**2, axis=0)
         explained_x_ss = scores_ss * np.sum(self.x_loadings_**2, axis=0)
@@ -452,7 +455,7 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
 
         # Zero total variance give undefined ratios (NaN)
         with np.errstate(divide="ignore", invalid="ignore"):
-            x_ratios = explained_x_ss / np.sum(X_centered**2)
-            y_ratios = explained_y_ss / np.sum(y_centered**2)
+            x_ratios = explained_x_ss / np.sum(X_preprocessed**2)
+            y_ratios = explained_y_ss / np.sum(y_preprocessed**2)
 
         return x_ratios, y_ratios
