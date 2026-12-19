@@ -28,8 +28,8 @@ def _validate_class_name(name: object) -> None:
     if isinstance(name, (bool, np.bool_)) or not isinstance(name, str):
         raise TypeError("Each class name must be a string.")
 
-    if "__" in name or name == "n_jobs":
-        raise ValueError("Class names must not contain '__' or be equal to 'n_jobs'.")
+    if "__" in name:
+        raise ValueError("Class names must not contain '__'.")
 
 
 def _validate_detector_type(estimator: BaseEstimator) -> None:
@@ -594,7 +594,11 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             return params
 
         if not all(
-            isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str)
+            isinstance(pair, tuple)
+            and len(pair) == 2
+            and isinstance(pair[0], str)
+            and pair[0] not in params
+            and "__" not in pair[0]
             for pair in entries
         ):
             return params
@@ -647,8 +651,15 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             estimators = list(estimators)
 
         # Validate class_names
+        constructor_params = self.get_params(deep=False)
+
         for name in class_names:
             _validate_class_name(name)
+            if self.estimators is not None and name in constructor_params:
+                raise ValueError(
+                    f"Estimator name {name!r} conflicts with a SIMCA constructor"
+                    "parameter. Use a different name."
+                )
 
         class_names = np.array(class_names)
 

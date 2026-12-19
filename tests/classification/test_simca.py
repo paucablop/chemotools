@@ -9,6 +9,7 @@ from sklearn.ensemble import IsolationForest
 from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import SGDOneClassSVM
 from sklearn.metrics import average_precision_score, get_scorer, roc_auc_score
+from sklearn.model_selection import GridSearchCV, KFold
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -577,6 +578,23 @@ class TestSIMCAModelManagement:
         assert detector_a.n_components == 1
         assert detector_b.n_components == 3
 
+    @pytest.mark.parametrize("name", ["estimator", "estimators", "n_jobs"])
+    def test_colliding_named_detectors_with_simca_constructor(self, class_data, name):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(estimators=[("A", OneClassPCA()), (name, OneClassPCA())])
+
+        shallow_level_discovery = simca.get_params(deep=False)
+        deep_level_discovery = simca.get_params(deep=True)
+
+        # Act & Assert
+        assert (
+            deep_level_discovery["estimators"] is shallow_level_discovery["estimators"]
+        )
+
+        with pytest.raises(ValueError, match="conflicts with"):
+            simca.fit(X, y)
+
 
 class TestSIMCAIntegration:
     def test_parallel_equivalence(self, class_data):
@@ -615,3 +633,30 @@ class TestSIMCAIntegration:
         np.testing.assert_allclose(
             pipeline.decision_function(X), manual.decision_function(X_scaled)
         )
+
+    def test_end_to_end_gridsearchcv(self, class_data):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(
+            estimators=[
+                ("A", OneClassPCA(n_components=3)),
+                ("B", OneClassPCA(n_components=1)),
+            ]
+        )
+
+        grid = {"A__n_components": [1, 2]}
+        cv = KFold(n_splits=5, shuffle=True, random_state=42)
+
+        # Act
+        gs = GridSearchCV(simca, param_grid=grid, cv=cv, error_score="raise")
+        gs.fit(X, y)
+
+        # Assert
+        tried = {params["A__n_components"] for params in gs.cv_results_["params"]}
+        assert tried == {1, 2}
+
+        winner = gs.best_estimator_
+        selected_rank = gs.best_params_["A__n_components"]
+        assert winner.get_class_model("A").components_.shape[0] == selected_rank
+        assert winner.get_class_model("B").components_.shape[0] == 1
+        assert simca.get_params()["A__n_components"] == 3
