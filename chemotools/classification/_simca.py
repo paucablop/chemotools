@@ -52,23 +52,29 @@ def _validate_estimators_tuple_pairs(pair: tuple) -> None:
 class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     """Generalized Soft Independent Modeling of Class Analogy (SIMCA) classifier.
 
-    Fit one independent model per class. Samples may belong to multiple
-    classes or be rejected by all models.
+    Fit one outlier detector per class using only members of that class.
+    A sample can match several classes or none. Provide exactly one of
+    ``estimator`` (one template for all classes) or ``estimators`` (a
+    named template per class).
 
     Parameters
     ----------
-    estimator : estimator object or None
-        Scikit-learn-compatible outlier detector with ``fit(X)`` and
-        ``predict(X)`` for new observations. Predictions of 1 indicate
-        membership. Cloned per class; the supplied estimator is unchanged.
+    estimator : estimator object or None, default=None
+        Shared scikit-learn outlier detector. :meth:`fit` clones it once
+        per target column. Each detector must support ``fit(X)`` and
+        ``predict(X)`` on new samples. A prediction of 1 means membership.
 
-    class_names : list of str or None, default=None
-        Unique names in target-column order. None or an empty list uses
-        integer class indices. Used for label prediction and model lookup,
-        not the binary output of :meth:`predict`. TODO: fix description
+    class_names : sequence of str or None, default=None
+        Unique names in target-column order, for use with ``estimator``.
+        None or an empty sequence generates ``"class_0"``, ``"class_1"``,
+        and so on. Names must not contain ``"__"``.
 
-    estimators : List estimator objects or None
-        List of estimators
+    estimators : sequence of (str, estimator) tuples or None, default=None
+        One ``(name, detector)`` pair per target column, in column order.
+        Each detector is cloned before fitting and must meet the same
+        requirements as ``estimator``. Names must be unique, must not
+        contain ``"__"`` and must not match a SIMCA constructor parameter.
+        Omit ``class_names`` because the pairs supply the names.
 
     n_jobs : int or None, default=None
         Parallel jobs for :meth:`fit`, also used by :meth:`fit_predict_labels`.
@@ -79,7 +85,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
     Attributes
     ----------
-    classes_ : ndarray of shape (max(2, n_classes_),)
+    classes_ : ndarray of shape (max(2, n_classes),)
         Class labels following scikit-learn's binary and multilabel
         classification conventions.
 
@@ -96,15 +102,15 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         ``n_classes_`` to determine their number.
 
     class_names_ : ndarray of shape (n_classes,)
-        Supplied names, output-column order.
+        Supplied or generated names in output-column order.
 
     class_count_ : ndarray of shape (n_classes,)
-        number of training samples per class, in output-column order.
+        Number of training samples per class, in output-column order.
 
     estimators_ : list of estimator objects
         One fitted estimator per class, in output-column order.
 
-    feature_names_in_ : ndarray of shape (n_features_in_,)
+    feature_names_in_ : ndarray of shape (n_features,)
         Feature names seen during :meth:`fit`, defined only when all names
         are strings.
 
@@ -122,11 +128,18 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
     Notes
     -----
-    Targets are dense binary indicators. Each model uses only its class
-    members; samples may train multiple models or none.
+    Each column of ``y`` is a binary membership indicator. Keep ``y``
+    two-dimensional even for one class. :meth:`predict` returns the same
+    column layout. Use :meth:`predict_labels` for names instead of indicators.
 
-    :meth:`add_model` appends to the fitted class order without changing
-    the ``class_names`` parameter. Calling :meth:`fit` replaces all models.
+    To tune all classes together, use ``estimator__<parameter>``. To tune
+    named detectors independently, use ``<name>__<parameter>`` and supply
+    separate detector instances. If two names refer to the same object,
+    changing its parameters with :meth:`set_params` affects both names.
+
+    :meth:`add_model` appends a fitted model without changing the constructor
+    parameters. A successful call to :meth:`fit` replaces all fitted models,
+    including any added with :meth:`add_model`.
 
     Decision values and sample scores retain the underlying estimator's
     meaning and scale; they are not class probabilities.
@@ -152,6 +165,29 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     >>> X_test = [[0.69, 0.42, 0.21], [0.55, 0.55, 0.20], [0.40, 0.40, 0.80]]
     >>> library.predict_labels(X_test)
     [('A',), ('A', 'B'), ()]
+
+    To choose a detector for A while keeping B fixed, supply named
+    templates in the same order as the columns of ``y``. Use separate
+    grids so that only the PCA detector receives ``n_components`` and
+    only the SVM receives ``nu``.
+
+    >>> from sklearn.model_selection import GridSearchCV, KFold
+    >>> from sklearn.svm import OneClassSVM
+    >>> library = SIMCA(estimators=[
+    ...     ("A", OneClassPCA(n_components=1)),
+    ...     ("B", OneClassPCA(n_components=1)),
+    ... ])
+    >>> grid = [
+    ...     {"A": [OneClassPCA()], "A__n_components": [1, 2]},
+    ...     {"A": [OneClassSVM()], "A__nu": [0.05, 0.1]},
+    ... ]
+    >>> cv = KFold(n_splits=4, shuffle=True, random_state=42)
+    >>> search = GridSearchCV(library, grid, cv=cv, error_score="raise")
+    >>> search.fit(X, y).best_estimator_.predict(X_test).shape
+    (3, 2)
+
+    Choose splits that leave at least one member of every class in each
+    training fold. Individual detectors may require more samples.
     """
 
     _parameter_constraints = {
@@ -235,8 +271,8 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         Raises
         ------
         TypeError
-            If ``estimator`` is not an outlier detector with a callable
-            ``predict`` method.
+            If a class name is not a string, a named pair is not a tuple,
+            or a detector does not support outlier prediction on new samples.
 
         ValueError
             If data or parameters are invalid, a class has no members, or
@@ -381,8 +417,9 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         Parameters
         ----------
-        class_name : str or None
-            Name in ``class_names_``, or an integer index if names were omitted.
+        class_name : str
+            Name in ``class_names_``, for example ``"class_0"`` when
+            names were generated automatically.
 
         Returns
         -------
@@ -399,8 +436,7 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             If ``class_name`` is not present in ``class_names_``.
 
         TypeError
-            If ``class_name`` is not a string or an integer.
-            Booleans are not accepted
+            If ``class_name`` is not a string.
         """
         check_is_fitted(self, "estimators_")
         _validate_class_name(class_name)
@@ -430,15 +466,14 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             :meth:`fit`.
 
         class_name : str or None, default=None
-            New class name. None or an empty string uses the next zero-based
-            class index. The resolved name must not already exist.
+            New class name without ``"__"``. None or an empty string generates
+            ``"class_<n>"``, where ``n`` is the current number of models.
+            The resolved name must not already exist.
 
         estimator : BaseEstimator or None, default=None
-            Valid BaseEstimator to be fitted to the new data. When not provided:
-            - if SIMCA has been instantiated with a shared BaseEstimator, that
-            estimator will be used.
-            - if SIMCA has not been instantiated with a shared BaseEstimator, a
-            TypeError is raised.
+            Outlier detector to clone and fit on the new samples. Defaults to
+            the shared detector when the classifier was built with ``estimator``.
+            Required when the classifier was built with ``estimators``.
 
         Returns
         -------
@@ -451,12 +486,13 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             If the classifier is not fitted.
 
         TypeError
-            If an explicit name is not a string or an integer.
-            Booleans are not accepted.
+            If an explicit name is not a string or the detector does not
+            support outlier prediction on new samples.
 
         ValueError
-            If the resolved name already exists or the training data are
-            invalid, including mismatched features.
+            If no detector is supplied and there is no shared detector,
+            the name is invalid or already exists, or the training data
+            are invalid, including mismatched features.
 
         See Also
         --------
@@ -516,8 +552,8 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         """Compute per-class decision values.
         Positive values indicate membership; negative values indicate rejection.
 
-        Available only when all configured detectors before fit, or all fitted detectors
-        afterward exposes ``decision_function``.
+        Before fitting, all configured detectors must expose ``decision_function``.
+        After fitting, all fitted detectors must expose it.
 
         Parameters
         ----------
@@ -543,8 +579,8 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
     def score_samples(self, X: NDArray) -> NDArray:
         """Compute per-class sample scores.
 
-        Available only when all configured detectors before fit, or all fitted detectors
-        afterward exposes ``score_samples``.
+        Before fitting, all configured detectors must expose ``score_samples``.
+        After fitting, all fitted detectors must expose it.
 
         Parameters
         ----------
@@ -565,23 +601,21 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         )
 
     def get_params(self, deep=True):
-        """
-        Get the parameters of an estimator from the SIMCA.
-
-        Returns the parameters given in the constructor as well as the
-        estimators contained within the `estimators` parameter.
+        """Get constructor parameters and optionally detector parameters.
 
         Parameters
         ----------
         deep : bool, default=True
-            Setting it to True gets the various estimators and the parameters
-            of the estimators as well.
+            If False, return only constructor parameters. If True, also
+            include nested parameters such as ``estimator__n_components``
+            for a shared detector, or ``A`` and ``A__n_components`` for
+            a named detector.
 
         Returns
         -------
         params : dict
-            Parameter and estimator names mapped to their values or parameter
-            names mapped to their values.
+            Parameter names mapped to their values, including detector
+            templates rather than fitted models.
         """
         params = super().get_params(deep=deep)
 
@@ -612,6 +646,23 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         return params
 
     def set_params(self, **params):
+        """Set classifier parameters, replace detectors or tune their parameters.
+
+        Parameters
+        ----------
+        **params : dict
+            Constructor or nested parameters. For named detectors, SIMCA
+            replaces the ``estimators`` collection first, then individual
+            detectors by name, then applies nested parameters. For example,
+            ``set_params(A=OneClassPCA(), A__n_components=2)`` configures
+            the replacement detector regardless of keyword order.
+
+        Returns
+        -------
+        self : SIMCA
+            Updated classifier. Call :meth:`fit` to train models with the
+            new parameters.
+        """
         # 1. Replace the entire collection
         if "estimators" in params:
             self.estimators = params.pop("estimators")
