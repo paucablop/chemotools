@@ -368,6 +368,7 @@ class TestMetadataFunctionTransformerRoutingRegisters:
         # Act
         transformer.fit(X, reference=reference)
         _ = transformer.transform(X, reference=reference)
+        routing = transformer.get_metadata_routing()
 
         # Assert
         assert hasattr(transformer, "metadata"), (
@@ -376,16 +377,9 @@ class TestMetadataFunctionTransformerRoutingRegisters:
         assert "reference" in transformer.metadata, (
             "Metadata keys should include 'reference'."
         )
-        assert transformer.get_metadata_routing().fit.__dict__ == {
-            "_requests": {"reference": True},
-            "owner": "MetadataFunctionTransformer",
-            "method": "fit",
-        }
-        assert transformer.get_metadata_routing().transform.__dict__ == {
-            "_requests": {"reference": True},
-            "owner": "MetadataFunctionTransformer",
-            "method": "transform",
-        }
+
+        assert routing.fit.requests == {"reference": True}
+        assert routing.transform.requests == {"reference": True}
 
     def test_pipeline_routes_metadata_during_fit_transform_and_transform(self):
         """Verifies metadata routing through an sklearn Pipeline."""
