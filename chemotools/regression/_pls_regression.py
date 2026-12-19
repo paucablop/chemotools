@@ -73,7 +73,7 @@ class PLSRegression(DocLinkMixin, _IkplsPLS):
 
     copy : bool, default=True
         Whether to copy ``X`` and ``Y`` in fit before applying centering and
-        potentially scaling.
+        potentially scaling. Read-only inputs are copied even when ``copy=False``.
 
     dtype : type, default=numpy.float64
         Floating point dtype used for the computations.
