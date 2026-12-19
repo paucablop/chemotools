@@ -3,14 +3,16 @@ chemotools.classification
 
 .. currentmodule:: chemotools.classification
 
-Classification methods for spectral data. These methods assign discrete class labels to samples based on their spectral signature.
+Assign class labels or test whether a spectrum belongs to one or more reference classes.
 
 **Import from this module:**
 
 .. code-block:: python
 
    from chemotools.classification import (
-       PLSDA,
+       OneClassPCA,
+       PLSDiscriminantAnalysis,
+       SIMCA,
    )
 
 Available Classes
@@ -22,8 +24,12 @@ Available Classes
 
    * - Class
      - Description
-   * - :doc:`PLSDA </methods/generated/chemotools.classification.PLSDA>`
+   * - :doc:`OneClassPCA </methods/generated/chemotools.classification.OneClassPCA>`
+     - Test membership in a single reference class using PCA.
+   * - :doc:`PLSDiscriminantAnalysis </methods/generated/chemotools.classification.PLSDiscriminantAnalysis>`
      - Partial Least Squares Discriminant Analysis for classification
+   * - :doc:`SIMCA </methods/generated/chemotools.classification.SIMCA>`
+     - Fit an independent detector per class. A spectrum can match multiple classes or none.
 
 See Also
 --------

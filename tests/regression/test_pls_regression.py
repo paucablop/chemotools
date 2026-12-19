@@ -407,8 +407,8 @@ class TestIkplsBackend:
             decimal=10,
         )
         # explained_x depends on x_scores_, which the two algorithms build via
-        # different code paths (algo 1: inner_.T; algo 2: transform) -- assert they
-        # agree too.
+        # different code paths (algo 1: the scores ikpls computes during the fit;
+        # algo 2: projection onto x_rotations_ in fit) -- assert they agree too.
         np.testing.assert_array_almost_equal(
             pls1.explained_x_variance_ratio_,
             pls2.explained_x_variance_ratio_,
@@ -462,36 +462,11 @@ class TestIkplsBackend:
                 f"copy=False produced negative X ratios for algorithm={algo}"
             )
 
-    def test_x_scores_does_not_alias_inner_model(self):
-        """x_scores_ is an independent array, not a view of the inner model's
-        stored scores. Algorithm 1 previously aliased inner_.T (np.asarray does
-        not copy), so mutating x_scores_ corrupted the inner model."""
-        # Arrange
-        np.random.seed(42)
-        X = np.random.randn(40, 6)
-        y = np.random.randn(40)
-
-        # Act
-        pls = PLSRegression(n_components=3, algorithm=1).fit(X, y)
-
-        # Assert - inner_.T exists for algorithm 1 but x_scores_ must not alias it
-        assert pls.inner_.T is not None
-        assert not np.shares_memory(pls.x_scores_, pls.inner_.T), (
-            "x_scores_ must not share memory with the inner model's stored T"
-        )
-        inner_T_before = pls.inner_.T.copy()
-        pls.x_scores_[:] = 0.0
-        np.testing.assert_array_equal(
-            pls.inner_.T,
-            inner_T_before,
-            err_msg="mutating x_scores_ must not corrupt the inner model",
-        )
-
     def test_dataframe_algorithm2_copy_false_no_feature_name_warning(self):
         """Fitting a DataFrame with algorithm=2, copy=False must not emit
         scikit-learn's spurious 'X does not have valid feature names' warning: the
-        internal algorithm-2 x_scores_ recompute goes through the inner model, not
-        the sklearn wrapper's feature-name-validating transform.
+        internal algorithm-2 x_scores_ computation projects X with the fitted
+        attributes, not via the sklearn wrapper's feature-name-validating transform.
 
         The DataFrame must use *string* column names so that sklearn records
         ``feature_names_in_``; only then does the wrapper's ``transform`` path
@@ -516,7 +491,9 @@ class TestIkplsBackend:
             warnings.filterwarnings(
                 "error", message="X does not have valid feature names"
             )
-            PLSRegression(n_components=3, algorithm=2, copy=False).fit(X, y)
+            y.setflags(write=False)
+            model = PLSRegression(n_components=3, algorithm=2, copy=False).fit(X, y)
+        np.testing.assert_array_equal(model.feature_names_in_, X.columns)
 
     def test_invalid_parameters_raise(self):
         """Constructor parameters are validated at fit time (sklearn-style)."""
@@ -569,7 +546,7 @@ class TestPLSRegressionVarianceCalculation:
 
         # Assert - at full rank the component sums of squares add up to the
         # total sum of squares, provided both are taken in the model's own
-        # (inner_.X_mean / inner_.X_std) preprocessed space
+        # (x_mean_ / x_std_) preprocessed space
         np.testing.assert_almost_equal(
             pls.explained_x_variance_ratio_.sum(),
             1.0,

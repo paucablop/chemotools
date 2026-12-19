@@ -6,11 +6,11 @@ import nox
 
 SUPPORTED_PYTHONS = ("3.10", "3.11", "3.12", "3.13", "3.14")
 MINIMUM_SKLEARN_PYTHONS = ("3.10", "3.11", "3.12")
-MINIMUM_SKLEARN = "1.6.*"
+MINIMUM_SKLEARN = "1.7.0"
 # Use wheel-available pins for deterministic min-sklearn testing.
 MINIMUM_NUMPY = "2.2.6"
 MINIMUM_SCIPY = "1.13.1"
-LATEST_SKLEARN = "scikit-learn>=1.6.0,<2"
+LATEST_SKLEARN = f"scikit-learn>={MINIMUM_SKLEARN},<2"
 
 TEST_DEPENDENCIES = (
     "pytest>=8.3.0",
