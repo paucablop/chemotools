@@ -516,7 +516,9 @@ class TestIkplsBackend:
             warnings.filterwarnings(
                 "error", message="X does not have valid feature names"
             )
-            PLSRegression(n_components=3, algorithm=2, copy=False).fit(X, y)
+            y.setflags(write=False)
+            model = PLSRegression(n_components=3, algorithm=2, copy=False).fit(X, y)
+        np.testing.assert_array_equal(model.feature_names_in_, X.columns)
 
     def test_invalid_parameters_raise(self):
         """Constructor parameters are validated at fit time (sklearn-style)."""
