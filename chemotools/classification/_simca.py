@@ -28,6 +28,9 @@ def _validate_class_name(name: object) -> None:
     if isinstance(name, (bool, np.bool_)) or not isinstance(name, str):
         raise TypeError("Each class name must be a string.")
 
+    if "__" in name or name == "n_jobs":
+        raise ValueError("Class names must not contain '__' or be equal to 'n_jobs'.")
+
 
 def _validate_detector_type(estimator: BaseEstimator) -> None:
     """Validate that the model type is a valid outlier detector"""
@@ -36,6 +39,14 @@ def _validate_detector_type(estimator: BaseEstimator) -> None:
         getattr(estimator, "predict", None)
     ):
         raise TypeError("estimator must be an outlier detector supporting predict(X).")
+
+
+def _validate_estimators_tuple_pairs(pair: tuple) -> None:
+    """Validate that the pair is a tuple containing two entries"""
+    if not isinstance(pair, tuple):
+        raise TypeError(f"class_name, estimator pair ({pair}) must be a tuple.")
+    if len(pair) != 2:
+        raise ValueError(f"Invalid length in {pair}. Length should be two.")
 
 
 class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
@@ -423,7 +434,11 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             class index. The resolved name must not already exist.
 
         estimator : BaseEstimator or None, default=None
-            New estimator to fit.
+            Valid BaseEstimator to be fitted to the new data. When not provided:
+            - if SIMCA has been instantiated with a shared BaseEstimator, that
+            estimator will be used.
+            - if SIMCA has not been instantiated with a shared BaseEstimator, a
+            TypeError is raised.
 
         Returns
         -------
@@ -494,12 +509,15 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
 
         return self
 
-    @available_if(lambda self: hasattr(self.estimator, "decision_function"))
+    @available_if(
+        lambda self: self._evaluate_estimators_supplied_methods("decision_function")
+    )
     def decision_function(self, X: NDArray) -> NDArray:
         """Compute per-class decision values.
         Positive values indicate membership; negative values indicate rejection.
 
-        Available only when ``estimator`` exposes ``decision_function``.
+        Available only when all configured detectors before fit, or all fitted detectors
+        afterward exposes ``decision_function``.
 
         Parameters
         ----------
@@ -519,11 +537,14 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             [estimator.decision_function(X.copy()) for estimator in self.estimators_]
         )
 
-    @available_if(lambda self: hasattr(self.estimator, "score_samples"))
+    @available_if(
+        lambda self: self._evaluate_estimators_supplied_methods("score_samples")
+    )
     def score_samples(self, X: NDArray) -> NDArray:
         """Compute per-class sample scores.
 
-        Available only when ``estimator`` exposes ``score_samples``.
+        Available only when all configured detectors before fit, or all fitted detectors
+        afterward exposes ``score_samples``.
 
         Parameters
         ----------
@@ -542,6 +563,37 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         return np.column_stack(
             [estimator.score_samples(X.copy()) for estimator in self.estimators_]
         )
+
+    def get_params(self, deep=True):
+        """
+        Get the parameters of an estimator from the SIMCA.
+
+        Returns the parameters given in the constructor as well as the
+        estimators contained within the `estimators` parameter.
+
+        Parameters
+        ----------
+        deep : bool, default=True
+            Setting it to True gets the various estimators and the parameters
+            of the estimators as well.
+
+        Returns
+        -------
+        params : dict
+            Parameter and estimator names mapped to their values or parameter
+            names mapped to their values.
+        """
+        params = super().get_params(deep=deep)
+
+        if not deep or self.estimators is None:
+            return params
+
+        for name, detector in self.estimators:
+            params[name] = detector
+            for key, value in detector.get_params(deep=True).items():
+                params[f"{name}__{key}"] = value
+
+        return params
 
     @staticmethod
     def _fit_class_model(estimator, X, mask):
@@ -567,23 +619,26 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
         # Shared mode: self.estimator is provided
         if self.estimator is not None:
             estimators = [self.estimator for _ in classes]
-            # Case 1: class names are provided
+            # Case 1: class names are not provided
             if self.class_names is None or len(self.class_names) == 0:
-                class_names = np.array([f"class_{i}" for i in classes], dtype=str)
-            # Case 2: class names are not provided
+                class_names = [f"class_{i}" for i in classes]
+            # Case 2: class names are provided
             else:
-                class_names = np.array(self.class_names, dtype=str)
+                class_names = self.class_names
 
         # Named mode: self.estimators is provided
-        # Done as an if statement to help the type checker
+        # Done to help the type checker
         if self.estimators is not None:
+            for pair in self.estimators:
+                _validate_estimators_tuple_pairs(pair)
             class_names, estimators = zip(*self.estimators)
-            class_names = np.array(class_names, dtype=str)
             estimators = list(estimators)
 
         # Validate class_names
         for name in class_names:
             _validate_class_name(name)
+
+        class_names = np.array(class_names)
 
         # Validate estimators
         for estimator in estimators:
@@ -598,3 +653,18 @@ class SIMCA(ClassifierMixin, MetaEstimatorMixin, BaseEstimator):
             raise ValueError("class_names must be unique")
 
         return class_names, estimators
+
+    def _evaluate_estimators_supplied_methods(self, supplied_method: str):
+        if hasattr(self, "estimators_"):
+            estimators = self.estimators_
+        elif self.estimator is not None:
+            estimators = [self.estimator]
+        elif self.estimators is not None:
+            _, estimators = zip(*self.estimators)
+        else:
+            return False
+
+        return all(
+            callable(getattr(estimator, supplied_method, None))
+            for estimator in estimators
+        )

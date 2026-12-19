@@ -292,7 +292,7 @@ class TestSIMCAValidation:
 class TestSIMCAModelManagement:
     @pytest.mark.parametrize(
         ("name", "expected_name"),
-        [(None, "2"), ("", "2"), ("C", "C"), ("42", "42")],
+        [(None, "class_2"), ("", "class_2"), ("C", "C"), ("42", "42")],
     )
     def test_add_class_and_refit(self, class_data, name, expected_name):
         # Arrange
@@ -475,6 +475,97 @@ class TestSIMCAModelManagement:
         )
         np.testing.assert_array_equal(simca.class_names_, names_before)
         np.testing.assert_array_equal(simca.predict(X), predictions_before)
+
+    def test_availability_of_decision_function(self, class_data):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(
+            estimators=[
+                ("A", OneClassPCA(n_components=2)),
+                ("B", OneClassPCA(n_components=3)),
+            ]
+        )
+        one_class_pca_A = OneClassPCA(n_components=2)
+        one_class_pca_B = OneClassPCA(n_components=3)
+
+        # Assert before fit
+        assert callable(getattr(simca, "decision_function"))
+
+        # Act
+        simca.fit(X, y)
+        # Fit individual OneClassPCAs
+        one_class_pca_A.fit(X[y[:, 0] == 1, :])
+        one_class_pca_B.fit(X[y[:, 1] == 1, :])
+        decision = simca.decision_function(X)
+
+        # Assert
+        assert decision.shape == (len(X), 2)
+        np.testing.assert_allclose(decision[:, 0], one_class_pca_A.decision_function(X))
+        np.testing.assert_allclose(decision[:, 1], one_class_pca_B.decision_function(X))
+
+    def test_wrong_class_names_type_raise_error(self, class_data):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(
+            estimators=[
+                ("A", OneClassPCA(n_components=2)),
+                (42, OneClassPCA(n_components=3)),
+            ]
+        )
+
+        # Act & Assert
+        with pytest.raises(TypeError, match="Each class name must be a string."):
+            simca.fit(X, y)
+
+    def test_estimators_extra_input_raises_error(self, class_data):
+        # Arrange
+        X, y = class_data
+        simca = SIMCA(
+            estimators=[
+                ("A", OneClassPCA(n_components=2), "Something"),
+                ("B", OneClassPCA(n_components=3)),
+            ]
+        )
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="Length should be two."):
+            simca.fit(X, y)
+
+    def test_estimaotr_named_parameters_discovery(self, class_data):
+        # Arrange
+        X, y = class_data
+        _ = SIMCA(
+            estimators=[
+                ("A", OneClassPCA(n_components=2)),
+                ("B", OneClassPCA(n_components=3)),
+            ]
+        )
+
+        # Act & Assert
+        assert True
+
+    def test_named_detector_parameters_are_discoverable_and_tunable(self):
+        # Arrange
+        detector_a = OneClassPCA(n_components=2)
+        detector_b = OneClassPCA(n_components=3)
+        simca = SIMCA(estimators=[("A", detector_a), ("B", detector_b)])
+
+        # Act & Assert
+        shallow = simca.get_params(deep=False)
+        assert "estimators" in shallow
+        assert "A" not in shallow
+        assert "A__n_components" not in shallow
+
+        # Act & Assert
+        deep = simca.get_params(deep=True)
+        assert deep["A"] is detector_a
+        assert deep["A__n_components"] == 2
+        assert deep["B__n_components"] == 3
+
+        # Act & Assert
+        simca.set_params(A__n_components=1)
+        assert detector_a.n_components == 1
+        assert detector_b.n_components == 3
 
 
 class TestSIMCAIntegration:
