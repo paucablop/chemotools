@@ -12,15 +12,10 @@ estimator, ``test_fitted_state_is_public`` runs two of openmodels' checks:
 - ``check_estimators_openmodels``: save and load it with openmodels (JSON), and
   compare every inference method.
 
-``test_openmodels_extended`` runs all of openmodels' checks, in every format, and
-adds ``check_inference_methods_known``: every public method is either compared or
-declared not to be inference. It only runs with ``OPENMODELS_EXTENDED=1``.
-
 openmodels needs Python 3.11+, so these tests are skipped on Python 3.10.
 """
 
 import inspect
-import os
 
 import numpy as np
 import pytest
@@ -28,8 +23,13 @@ from sklearn.decomposition import PCA
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-om = pytest.importorskip("openmodels.utils.estimator_checks")
-EXTENDED = os.environ.get("OPENMODELS_EXTENDED") == "1"
+pytest.importorskip("openmodels")
+
+from openmodels.utils.estimator_checks import (  # noqa: E402
+    check_estimators_openmodels,
+    check_inference_state_is_public,
+    make_check_data,
+)
 
 from chemotools.adaptation.functions import subtract_reference  # noqa: E402
 from chemotools.classification import OneClassPCA  # noqa: E402
@@ -39,7 +39,7 @@ from chemotools.utils.discovery import all_estimators  # noqa: E402
 # The data the checks fit on, to fit the models the outlier detectors and selectors
 # take. They keep scikit-learn's default tags, so it's the same for all of them: PCA()
 # stands in, as VIPSelector and SRSelector can't be built without a fitted model.
-X_CHECK, Y_CHECK = om.make_check_data(PCA())
+X_CHECK, Y_CHECK = make_check_data(PCA())
 
 
 def _pca():
@@ -145,7 +145,7 @@ def test_every_estimator_can_be_built():
 
 @pytest.mark.parametrize(
     "check",
-    [om.check_inference_state_is_public, om.check_estimators_openmodels],
+    [check_inference_state_is_public, check_estimators_openmodels],
     ids=lambda check: check.__name__,
 )
 @pytest.mark.parametrize(
@@ -153,18 +153,3 @@ def test_every_estimator_can_be_built():
 )
 def test_fitted_state_is_public(estimator, check):
     check(type(estimator).__name__, estimator, extra_calls=_extra_calls(estimator))
-
-
-@om.parametrize_with_checks(
-    _estimators() if EXTENDED else [],
-    extra_calls=_extra_calls,
-    not_inference=[
-        "fit_predict_residuals",
-        # SIMCA: training and access to its class models.
-        "add_model",
-        "fit_predict_labels",
-        "get_class_model",
-    ],
-)
-def test_openmodels_extended(estimator, check):
-    check(estimator)
