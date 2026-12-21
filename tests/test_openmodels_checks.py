@@ -43,7 +43,6 @@ def _pca():
 
 
 def _pls():
-    # scikit-learn's PLSRegression: chemotools' own (ikpls) can't be saved yet.
     return PLSRegression(n_components=2).fit(X_CHECK, Y_CHECK)
 
 
@@ -95,21 +94,6 @@ METHOD_CALLS = {
     "predict_residuals": lambda e, X, y: e.predict_residuals(X),
 }
 
-_IKPLS = (
-    "ikpls.sklearn.PLS keeps fitted state in inner_ (an ikpls.numpy.PLS object) and "
-    "the private _y_1d; to be fixed in ikpls"
-)
-EXPECTED_FAILED_CHECKS = {
-    "PLSRegression": {
-        "check_inference_state_is_public": _IKPLS,
-        "check_estimators_openmodels": _IKPLS,
-    },
-    "PLSDiscriminantAnalysis": {
-        "check_inference_state_is_public": _IKPLS,
-        "check_estimators_openmodels": _IKPLS,
-    },
-}
-
 
 def _x_axis(X):
     return np.linspace(1000.0, 2000.0, X.shape[1])
@@ -157,8 +141,6 @@ def test_every_estimator_can_be_built():
 
 @om.parametrize_with_checks(
     _estimators(),
-    expected_failed_checks=lambda e: EXPECTED_FAILED_CHECKS.get(type(e).__name__, {}),
-    xfail_strict=False,
     # One round trip catches public state no serializer can save; the other formats
     # only change how openmodels encodes it, which openmodels' own tests cover.
     formats=["json"],
