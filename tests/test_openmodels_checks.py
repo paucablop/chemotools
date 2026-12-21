@@ -9,8 +9,8 @@ estimator, openmodels' checks:
 - ``check_inference_state_is_public``: rebuild the fitted estimator from its params
   and public ``*_`` attributes only, with no serialization involved, and compare
   every inference method;
-- ``check_estimators_openmodels``: save and load it with openmodels in each format,
-  and compare every inference method;
+- ``check_estimators_openmodels``: save and load it with openmodels (JSON), and
+  compare every inference method;
 - ``check_inference_methods_known``: every public method is either compared or
   declared not to be inference.
 
@@ -159,6 +159,9 @@ def test_every_estimator_can_be_built():
     _estimators(),
     expected_failed_checks=lambda e: EXPECTED_FAILED_CHECKS.get(type(e).__name__, {}),
     xfail_strict=False,
+    # One round trip catches public state no serializer can save; the other formats
+    # only change how openmodels encodes it, which openmodels' own tests cover.
+    formats=["json"],
     extra_calls=_extra_calls,
     not_inference=[
         "fit_predict_residuals",
