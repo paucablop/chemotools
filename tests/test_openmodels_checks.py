@@ -4,20 +4,23 @@ scikit-learn's convention is that ``fit`` stores fitted state in public attribut
 ending in ``_``. Tools that save a fitted estimator without pickle, such as
 openmodels, save its params and those attributes, so state kept anywhere else
 (a private ``self._rng``, a solver object) is lost. For every chemotools
-estimator, openmodels' checks:
+estimator, ``test_fitted_state_is_public`` runs two of openmodels' checks:
 
 - ``check_inference_state_is_public``: rebuild the fitted estimator from its params
   and public ``*_`` attributes only, with no serialization involved, and compare
   every inference method;
 - ``check_estimators_openmodels``: save and load it with openmodels (JSON), and
-  compare every inference method;
-- ``check_inference_methods_known``: every public method is either compared or
-  declared not to be inference.
+  compare every inference method.
+
+``test_openmodels_extended`` runs all of openmodels' checks, in every format, and
+adds ``check_inference_methods_known``: every public method is either compared or
+declared not to be inference. It only runs with ``OPENMODELS_EXTENDED=1``.
 
 openmodels needs Python 3.11+, so these tests are skipped on Python 3.10.
 """
 
 import inspect
+import os
 
 import numpy as np
 import pytest
@@ -26,6 +29,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 om = pytest.importorskip("openmodels.utils.estimator_checks")
+EXTENDED = os.environ.get("OPENMODELS_EXTENDED") == "1"
 
 from chemotools.adaptation.functions import subtract_reference  # noqa: E402
 from chemotools.classification import OneClassPCA  # noqa: E402
@@ -139,11 +143,20 @@ def test_every_estimator_can_be_built():
     assert not missing, f"add these to CONSTRUCTOR_ARGS: {missing}"
 
 
+@pytest.mark.parametrize(
+    "check",
+    [om.check_inference_state_is_public, om.check_estimators_openmodels],
+    ids=lambda check: check.__name__,
+)
+@pytest.mark.parametrize(
+    "estimator", _estimators(), ids=lambda estimator: type(estimator).__name__
+)
+def test_fitted_state_is_public(estimator, check):
+    check(type(estimator).__name__, estimator, extra_calls=_extra_calls(estimator))
+
+
 @om.parametrize_with_checks(
-    _estimators(),
-    # One round trip catches public state no serializer can save; the other formats
-    # only change how openmodels encodes it, which openmodels' own tests cover.
-    formats=["json"],
+    _estimators() if EXTENDED else [],
     extra_calls=_extra_calls,
     not_inference=[
         "fit_predict_residuals",
@@ -153,5 +166,5 @@ def test_every_estimator_can_be_built():
         "get_class_model",
     ],
 )
-def test_openmodels_checks(estimator, check):
+def test_openmodels_extended(estimator, check):
     check(estimator)
