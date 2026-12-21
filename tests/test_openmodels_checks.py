@@ -29,6 +29,7 @@ from sklearn.preprocessing import StandardScaler
 om = pytest.importorskip("openmodels.utils.estimator_checks")
 
 from chemotools.adaptation.functions import subtract_reference  # noqa: E402
+from chemotools.classification import OneClassPCA  # noqa: E402
 from chemotools.utils.discovery import all_estimators  # noqa: E402
 
 # The data the checks fit on, to fit the models the outlier detectors and selectors
@@ -63,6 +64,8 @@ CONSTRUCTOR_ARGS = {
     "SRSelector": lambda: {"model": _pls()},
     "StudentizedResiduals": lambda: {"model": _pls()},
     "VIPSelector": lambda: {"model": _pls()},
+    # Its params all default to None, but fit needs one of estimator or estimators.
+    "SIMCA": lambda: {"estimator": OneClassPCA(n_components=1)},
 }
 
 # Inference methods that need more than X, or that openmodels doesn't call itself.
@@ -80,6 +83,12 @@ EXTRA_CALLS = {
         "predict": lambda e, X, y: e.predict(X, y),
         "predict_residuals": lambda e, X, y: e.predict_residuals(X, y),
     },
+    "OneClassPCA": {
+        "compute_distances": lambda e, X, y: e.compute_distances(X),
+    },
+    "SIMCA": {
+        "predict_labels": lambda e, X, y: e.predict_labels(X),
+    },
 }
 METHOD_CALLS = {
     "predict_all_components": lambda e, X, y: e.predict_all_components(X),
@@ -95,7 +104,10 @@ EXPECTED_FAILED_CHECKS = {
         "check_inference_state_is_public": _IKPLS,
         "check_estimators_openmodels": _IKPLS,
     },
-    "PLSDA": {"check_estimators_openmodels": _IKPLS},
+    "PLSDiscriminantAnalysis": {
+        "check_inference_state_is_public": _IKPLS,
+        "check_estimators_openmodels": _IKPLS,
+    },
 }
 
 
@@ -148,7 +160,13 @@ def test_every_estimator_can_be_built():
     expected_failed_checks=lambda e: EXPECTED_FAILED_CHECKS.get(type(e).__name__, {}),
     xfail_strict=False,
     extra_calls=_extra_calls,
-    not_inference=["fit_predict_residuals"],
+    not_inference=[
+        "fit_predict_residuals",
+        # SIMCA: training and access to its class models.
+        "add_model",
+        "fit_predict_labels",
+        "get_class_model",
+    ],
 )
 def test_openmodels_checks(estimator, check):
     check(estimator)
