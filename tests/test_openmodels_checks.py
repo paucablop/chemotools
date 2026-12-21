@@ -21,7 +21,6 @@ import inspect
 
 import numpy as np
 import pytest
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -30,6 +29,7 @@ om = pytest.importorskip("openmodels.utils.estimator_checks")
 
 from chemotools.adaptation.functions import subtract_reference  # noqa: E402
 from chemotools.classification import OneClassPCA  # noqa: E402
+from chemotools.regression import PLSRegression  # noqa: E402
 from chemotools.utils.discovery import all_estimators  # noqa: E402
 
 # The data the checks fit on, to fit the models the outlier detectors and selectors
