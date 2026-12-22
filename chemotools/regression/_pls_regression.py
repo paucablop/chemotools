@@ -1,88 +1,147 @@
 """
-The module :mod:`chemotools.regression._pls_regression` implements an enhanced
-version of PLS regression with automatic explained variance calculation for both X and
-Y spaces. This extension of sklearn's PLSRegression.
+The module :mod:`chemotools.regression._pls_regression` implements PLS regression
+backed by the fast and numerically stable Improved Kernel PLS algorithms from the
+`ikpls <https://github.com/sm00thix/ikpls>`_ package, with automatic explained
+variance ratios for both X and Y spaces computed from fitted scores and loadings.
 """
 
-# Author: Pau Cabaneros
+# Authors: Pau Cabaneros, Ole-Christian Galbo Engstrøm
 # License: MIT
 
+from numbers import Integral
+from typing import Tuple
+
 import numpy as np
-from sklearn.cross_decomposition import PLSRegression as _SklearnPLSRegression
+from ikpls.sklearn import PLS as _IkplsPLS
+from sklearn.utils._param_validation import Interval, Options
+
+from chemotools._doc_mixin import DocLinkMixin
 
 
-class PLSRegression(_SklearnPLSRegression):
-    """PLS regression with automatic explained variance calculation.
+class PLSRegression(DocLinkMixin, _IkplsPLS):
+    """PLS regression via Improved Kernel PLS with automatic explained variance.
 
-    This is an enhanced version of sklearn's PLSRegression that automatically
+    This estimator wraps the fast, exact Improved Kernel PLS algorithms [1]_
+    from the `ikpls <https://github.com/sm00thix/ikpls>`_ package [2]_ in a
+    scikit-learn-conformant regressor + transformer, and automatically
     calculates explained variance ratios for both X-space and Y-space after
-    fitting. This makes it much easier to use with diagnostic plots and follow
-    the same API as PCA.
+    fitting, making it easy to use with diagnostic plots and following the
+    same API as PCA.
 
-    All parameters and methods from sklearn's PLSRegression are available.
-    After fitting, two additional attributes are computed:
+    Compared to ``sklearn.cross_decomposition.PLSRegression`` (NIPALS) [3]_ and [4]_,
+    the Improved Kernel PLS algorithms are faster [5]_ while still being numerically
+    stable [6]_. Predictions and regression coefficients agree with NIPALS;
+    individual weight/score/loading vectors are identical up to a per-component sign,
+    which is arbitrary in PLS.
 
-    - `explained_x_variance_ratio_`: Variance explained in X-space (predictors)
-    - `explained_y_variance_ratio_`: Variance explained in Y-space (response)
+    Additional capabilities inherited from ikpls:
 
-    Following the PLSRegression implemented in scikit-learn [1] and [2], this
-    extension uses the x_scores_ (t) to asymmetrically deflate the Y matrix.
-
-    In PLS, the latent score vector t (from X) is used to
-    model Y via its loading vector c:
-        Y_hat = t @ c.T
-
-    Deflation removes the part of Y explained by the current component:
-        Y_new = Y - Y_hat
-
-    This process is repeated for each component, using the
-    corresponding t and c vectors.
-    Note: Unlike PCA, deflation in PLS is asymmetric—Y is
-    deflated using t-scores derived from X.
+    - :meth:`predict_all_components` returns predictions for every number of
+      components ``1..n_components`` in a single call (shape
+      ``(n_components, n_samples, n_targets)``), making component selection
+      via (cross-)validation cheap.
+    - Fine-grained preprocessing on the backend: the ikpls model supports
+      independent ``center_X`` / ``center_Y`` / ``scale_X`` / ``scale_Y`` and a
+      configurable ``ddof``. This wrapper exposes only a single ``scale`` flag
+      (``X`` and ``Y`` are always mean-centered) and fixes ``ddof = 1``, to
+      mirror the previous scikit-learn-backed ``PLSRegression``. A maintainer can
+      enable the independent flags or a different ``ddof`` on the inner model,
+      but they change the fitted model and the explained-variance computation.
+    - Sample weights: the backend's ``fit`` accepts ``sample_weight`` (when
+      given, the inner ``X`` / ``Y`` means and standard deviations become their
+      weighted variants). This wrapper does not expose ``sample_weight``;
+      whether to enable it is left to the maintainer.
 
     Parameters
     ----------
     n_components : int, default=2
         Number of components to keep. Should be in
-        [1, min(n_samples, n_features, n_targets)].
+        [1, min(n_samples, n_features)].
+
     scale : bool, default=True
-        Whether to scale X and Y.
-    max_iter : int, default=500
-        Maximum number of iterations of the power method when algorithm='nipals'.
-    tol : float, default=1e-06
-        Tolerance used as convergence criteria in the power method.
+        Whether to scale ``X`` and ``Y`` to unit standard deviation before
+        fitting. ``X`` and ``Y`` are always mean-centered, matching the previous
+        scikit-learn-backed ``PLSRegression``. Internally this maps onto the
+        ikpls backend as ``center_X = center_Y = True`` and
+        ``scale_X = scale_Y = scale``.
+
+    algorithm : int, default=1
+        Improved Kernel PLS algorithm to use, either 1 or 2. Algorithm 1 uses
+        ``X`` directly, while algorithm 2 builds ``X.T @ X`` and is typically
+        faster for tall matrices (many more samples than features). Both
+        algorithms give the same results.
+
     copy : bool, default=True
-        Whether to copy X and Y in fit before applying
-        centering, and potentially scaling.
+        Whether to copy ``X`` and ``Y`` in fit before applying centering and
+        potentially scaling. Read-only inputs are copied even when ``copy=False``.
+
+    dtype : type, default=numpy.float64
+        Floating point dtype used for the computations.
 
     Attributes
     ----------
     explained_x_variance_ratio_ : ndarray of shape (n_components,)
-        Explained variance ratio in X-space (predictors) for each component.
-        This measures how much variance in the predictor variables each latent
-        variable captures. Automatically calculated after fitting.
+        Fraction of the total preprocessed training X sum of squares explained
+        by each component (not cumulative). See Notes for the calculation and
+        numerical caveats.
 
     explained_y_variance_ratio_ : ndarray of shape (n_components,)
-        Explained variance ratio in Y-space (response) for each component.
-        This measures the prediction quality - how much variance in the response
-        each latent variable explains. Automatically calculated after fitting.
+        Fraction of the total preprocessed training Y sum of squares explained
+        by each component (not cumulative).
+        For multiple targets, sums of squares are aggregated across all targets.
+        These ratios describe training-data variance, not predictive performance
+        on unseen data. See Notes for the calculation and numerical caveats.
 
-    All other attributes from sklearn.cross_decomposition.PLSRegression:
-    x_weights_, y_weights_, x_loadings_, y_loadings_, x_scores_, y_scores_,
-    x_rotations_, y_rotations_, coef_, intercept_, n_features_in_, feature_names_in_
+    x_scores_ : ndarray of shape (n_samples, n_components)
+        The training X-scores ``T`` (the projection of the preprocessed
+        training ``X`` onto ``x_rotations_``), equal to ``transform(X)`` on
+        the training data. (There is no ``y_scores_`` attribute; the Y-scores
+        are available on demand via ``transform(X, y)`` -- see :meth:`transform`
+        for the caveat on how they relate to scikit-learn.)
+
+    All other fitted attributes (``x_weights_``, ``y_weights_``,
+    ``x_loadings_``, ``y_loadings_``, ``x_rotations_``, ``y_rotations_``,
+    ``coef_``, ``intercept_``, ``n_features_in_``, ``feature_names_in_``) are
+    inherited unchanged from the ikpls backend (``ikpls.sklearn.PLS``); see the
+    ikpls documentation (https://ikpls.readthedocs.io/en/latest/) for their
+    definitions.
 
     References
     ----------
-    .. [1] sklearn.cross_decomposition.PLSRegression
+    .. [1] Dayal, B. S., & MacGregor, J. F. (1997).
+        Improved PLS algorithms.
+        Journal of Chemometrics, 11(1), 73-85.
+        https://doi.org/10.1002/(SICI)1099-128X(199701)11:1%3C73::AID-CEM435%3E3.0.CO;2-%23
+
+    .. [2] Engstrøm, O.-C. G., Dreier, E. S., Jespersen, B. M., & Pedersen,
+        K. S. (2024).
+        IKPLS: Improved Kernel Partial Least Squares and Fast Cross-Validation
+        Algorithms for Python with CPU and GPU Implementations Using NumPy and
+        JAX.
+        Journal of Open Source Software, 9(99), 6533.
+        https://doi.org/10.21105/joss.06533
+
+    .. [3] sklearn.cross_decomposition.PLSRegression
         https://scikit-learn.org/stable/modules/generated/sklearn.cross_decomposition.PLSRegression.html
 
-    .. [2] Wegelin, J. A. (2000).
+    .. [4] Wegelin, J. A. (2000).
         A Survey of Partial Least Squares (PLS) Methods,
         with Emphasis on the Two-Block Case.
         Technical Report No. 371, Department of Statistics,
         University of Washington, Seattle, WA
 
-    .. [3] Abdi, H. (2003).
+    .. [5] Alin, A. (2009).
+        Comparison of PLS algorithms when number of objects is much larger
+        than number of variables.
+        Statistical Papers, 50, 711-720.
+        https://doi.org/10.1007/s00362-009-0251-7
+
+    .. [6] Andersson, M. (2009).
+        A comparison of nine PLS1 algorithms.
+        Journal of Chemometrics, 23(10), 518-529.
+        https://doi.org/10.1002/cem.1248
+
+    .. [7] Abdi, H. (2003).
         Partial Least Squares (PLS) Regression.
         In Lewis-Beck M., Bryman A., Futing T. (Eds.),
         Encyclopedia of Social Sciences Research Methods.
@@ -109,73 +168,140 @@ class PLSRegression(_SklearnPLSRegression):
     ... )
     >>> print(f"Total Y variance: {pls.explained_y_variance_ratio_.sum()*100:.1f}%")
     >>>
+    >>> # Predictions for ALL component counts 1..5 in a single call
+    >>> all_predictions = pls.predict_all_components(X)
+    >>>
     >>> # Use with plotting
     >>> from chemotools.plotting import ExplainedVariancePlot
-    >>> plot = ExplainedVariancePlot(pls)
+    >>> plot = ExplainedVariancePlot(pls.explained_y_variance_ratio_)
     >>> plot.show()
 
     Notes
     -----
     **Variance Calculation:**
 
-    - **X-space variance** is calculated using sequential
-      deflation and will sum to ~1.0 (100%)
-    - **Y-space variance** is calculated using sequential
-      deflation but may not sum to 1.0 due to asymmetric
-      deflation (Y deflated with X-scores). The sum depends
-      on X-Y correlation.
-    - For each component, variance explained = variance reduction after deflation
-    - This follows the standard PLS variance decomposition methodology (Wegelin, 2000)
+    Component sums of squares are computed directly from squared X-score and
+    loading norms [7]_. Both X and Y contributions use X-scores, consistent
+    with regression-mode PLS.
 
-    **Scaling:**
+    Let ``t_a``, ``p_a``, and ``q_a`` be column ``a`` of ``x_scores_``,
+    ``x_loadings_``, and ``y_loadings_``, respectively. Let ``X_c`` and ``Y_c``
+    denote the training blocks after applying the fitted means and, when
+    ``scale=True``, the fitted standard deviations (``ddof=1``). Then::
 
-    - When ``scale=True``, data is standardized before variance calculation
-    - The variance ratios reflect the scaled space, not the original data space
-    - Both calculations are performed automatically during the initial fit
+        explained_x_variance_ratio_[a] = sum(t_a**2) * sum(p_a**2) / sum(X_c**2)
+        explained_y_variance_ratio_[a] = sum(t_a**2) * sum(q_a**2) / sum(Y_c**2)
+
+    Each sum is over all elements of its vector or matrix. Thus the denominators
+    are the total sums of squares of the preprocessed blocks, not the residual
+    sums of squares after earlier components.
+
+    - For orthogonal fitted X-scores, these contributions equal the reduction
+      in residual sum of squares from sequential PLS deflation, up to numerical
+      precision [4]_ [7]_. No explicit deflation is performed here.
+    - X ratios sum to approximately 1 when the fitted components reconstruct
+      the preprocessed X block. Y ratios do not need to sum to 1: variation in
+      Y that the X-scores cannot explain remains in the residual.
+    - The same calculation is used for both algorithms. Ratios are non-negative
+      for finite fitted scores and loadings and positive total variance.
+      There is no explicit rank thresholding, clipping, or renormalization;
+      components near or beyond numerical rank depend on the backend's
+      numerical behavior.
+    - A block with zero total variance has undefined ratios (``NaN``).
+
+    **Differences from the previous scikit-learn (NIPALS) backend:**
+
+    - The NIPALS-specific ``max_iter`` and ``tol`` parameters do not exist:
+      Improved Kernel PLS is an exact, non-iterative solver.
+    - The single ``scale`` parameter is retained with the same meaning (``X``
+      and ``Y`` are always mean-centered, and ``scale`` toggles unit-variance
+      scaling of both). The ikpls backend's independent ``center_X`` /
+      ``center_Y`` / ``scale_X`` / ``scale_Y`` are not exposed here.
+    - Score/weight/loading vectors may differ from NIPALS by a per-component
+      sign; predictions, coefficients, and explained variances are unaffected.
 
     See Also
     --------
-    sklearn.cross_decomposition.PLSRegression : Base sklearn PLS implementation
-    chemotools.plotting.ExplainedVariancePlot : Visualization for explained variance
+    sklearn.cross_decomposition.PLSRegression : scikit-learn's NIPALS-based PLS.
+    chemotools.plotting.ExplainedVariancePlot : Visualization for explained variance.
     """
+
+    _parameter_constraints: dict = {
+        "n_components": [Interval(Integral, 1, None, closed="left")],
+        "scale": ["boolean"],
+        "algorithm": [Options(Integral, {1, 2})],
+        "copy": ["boolean"],
+        "dtype": "no_validation",
+    }
+
+    # Fitted attributes that ikpls sets in fit, declared for the type checker.
+    # x_scores_ is always an array after fit (fit computes it for algorithm 2);
+    # the standard deviations are None when scale=False.
+    x_scores_: np.ndarray
+    x_mean_: np.ndarray
+    y_mean_: np.ndarray
+    x_std_: np.ndarray | None
+    y_std_: np.ndarray | None
 
     def __init__(
         self,
         n_components: int = 2,
         *,
         scale: bool = True,
-        max_iter: int = 500,
-        tol: float = 1e-06,
+        algorithm: int = 1,
         copy: bool = True,
+        dtype: type = np.float64,
     ):
-        """Initialize PLS Regression model.
+        # This wrapper deliberately mirrors the previous scikit-learn-backed
+        # PLSRegression: it exposes a single ``scale`` flag (fixing
+        # ``center_X = center_Y = True`` and ``scale_X = scale_Y = scale``) and
+        # fixes ``ddof = 1`` (Bessel's correction, as scikit-learn uses). The
+        # ikpls backend supports independent center_X/center_Y/scale_X/scale_Y
+        # and a configurable ddof; a maintainer can enable them on the inner
+        # model, but they are not part of the public API here -- they affect the
+        # fitted model and the explained-variance computation (see the
+        # limitation below).
+        #
+        # ``ikpls.sklearn.PLS.__init__`` only stores the preprocessing/solver
+        # parameters as attributes; we set our five public ones directly (so
+        # ``get_params`` / ``clone`` / ``check_estimator`` see exactly the public
+        # parameters) and expose the fixed/derived backend flags as read-only
+        # properties for the inherited ``fit`` to consume.
+        self.n_components = n_components
+        self.scale = scale
+        self.algorithm = algorithm
+        self.copy = copy
+        self.dtype = dtype
 
-        Parameters
-        ----------
-        n_components : int, default=2
-            Number of components to keep.
-        scale : bool, default=True
-            Whether to scale X and Y to unit variance.
-        max_iter : int, default=500
-            Maximum number of iterations of the power method.
-        tol : float, default=1e-06
-            Tolerance used as convergence criteria.
-        copy : bool, default=True
-            Whether to copy X and Y in fit before applying centering.
-        """
-        super().__init__(
-            n_components=n_components,
-            scale=scale,
-            max_iter=max_iter,
-            tol=tol,
-            copy=copy,
-        )
+    # The inherited ikpls ``fit`` reads ``center_X`` / ``center_Y`` / ``scale_X``
+    # / ``scale_Y`` / ``ddof``; expose them as fixed (centering always on,
+    # ``ddof = 1``) / derived (scaling tied to ``scale``) read-only properties.
+    @property
+    def center_X(self) -> bool:  # noqa: N802 - mirrors the ikpls attribute name
+        return True
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> "PLSRegression":
+    @property
+    def center_Y(self) -> bool:  # noqa: N802 - mirrors the ikpls attribute name
+        return True
+
+    @property
+    def scale_X(self) -> bool:  # noqa: N802 - mirrors the ikpls attribute name
+        return self.scale
+
+    @property
+    def scale_Y(self) -> bool:  # noqa: N802 - mirrors the ikpls attribute name
+        return self.scale
+
+    @property
+    def ddof(self) -> int:
+        return 1
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "PLSRegression":  # type: ignore[ty:invalid-method-override]  # sample_weight intentionally not exposed; ikpls PLS.fit's optional sample_weight is deliberately dropped
         """Fit model to data and compute explained variance ratios.
 
-        This method extends sklearn's fit() by automatically calculating
-        explained variance ratios after fitting.
+        This method extends ``ikpls.sklearn.PLS.fit`` by storing the training
+        X-scores and calculating explained variance ratios. See the Notes
+        section of :class:`PLSRegression` for calculation details.
 
         Parameters
         ----------
@@ -190,115 +316,146 @@ class PLSRegression(_SklearnPLSRegression):
             Fitted estimator with populated variance attributes:
             ``explained_x_variance_ratio_`` and ``explained_y_variance_ratio_``.
         """
-        # Call parent fit method
+        self._validate_params()
+
+        # The inner PLS centers/scales X and y IN PLACE when copy=False, so
+        # snapshot the raw inputs first. The fitted preprocessing is applied once
+        # below, to the original data (not data already preprocessed in place), and
+        # both the score computation (algorithm 2) and the variance normalization
+        # use the result. With copy=True the inputs are left untouched, so no
+        # snapshot is needed.
+        if self.copy:
+            X_raw, y_raw = X, y
+        else:
+            X_raw = np.array(X, dtype=self.dtype)
+            y_raw = np.array(y, dtype=self.dtype)
+
         super().fit(X, y)
+        X_preprocessed, y_preprocessed = self._preprocess(X_raw, y_raw)
+
+        # ikpls sets x_scores_ to the training X-scores that algorithm 1 computes
+        # during the fit. Algorithm 2 leaves it None, so compute it here by
+        # projecting the preprocessed training data onto x_rotations_. Not via
+        # transform: with copy=False X_raw is a label-stripped snapshot, so
+        # scikit-learn's feature-name check would emit a spurious "X does not have
+        # valid feature names" warning for a DataFrame input.
+        if self.x_scores_ is None:
+            self.x_scores_ = X_preprocessed @ self.x_rotations_
 
         # Calculate explained variance ratios automatically
         (
             self.explained_x_variance_ratio_,
             self.explained_y_variance_ratio_,
-        ) = self._calculate_explained_variance_deflation(X, y)
+        ) = self._calculate_explained_variance(X_preprocessed, y_preprocessed)
 
         return self
 
-    def transform(self, X: np.ndarray, y: np.ndarray | None = None, copy: bool = True):
-        """Apply dimensionality reduction to X.
+    def fit_transform(  # type: ignore[ty:invalid-method-override]  # narrows the ikpls fit_transform: y required (PLS is supervised), no **fit_params (sample_weight not exposed)
+        self, X: np.ndarray, y: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Learn and apply the dimension reduction on the training data.
 
-        Projects X onto the latent components found during fitting.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-            Samples to transform.
-        y : array-like of shape (n_samples,) or (n_samples, n_targets), optional
-            Target vectors. Only used to transform Y when provided.
-        copy : bool, default=True
-            Whether to copy X and Y, or perform in-place normalization.
-
-        Returns
-        -------
-        X_scores : ndarray of shape (n_samples, n_components)
-            X transformed into the latent space (X-scores).
-        """
-        return super().transform(X, y=y, copy=copy)
-
-    def _calculate_explained_variance_deflation(
-        self, X, y
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Calculate explained variance ratios using sequential deflation.
-
-        This implements the variance decomposition for PLS regression following
-        the deflation methodology described in Wegelin (2000).
-
-        This method calculates how much variance each component explains by
-        sequentially deflating the X and Y matrices. This is the standard
-        approach in PLS and provides accurate component-wise variance.
+        Fits and returns the ``(x_scores, y_scores)`` tuple, matching
+        ``sklearn.cross_decomposition.PLSRegression.fit_transform``.
+        Unlike the ikpls backend's
+        ``fit_transform``, this wrapper does not accept ``sample_weight`` (it is
+        intentionally not exposed; see the class docstring).
 
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
-            Training vectors. Accepts numpy arrays, pandas DataFrames.
+            Training vectors.
         y : array-like of shape (n_samples,) or (n_samples, n_targets)
-            Target vectors. Accepts 1D (univariate) or 2D (multivariate) targets.
+            Target vectors.
 
         Returns
         -------
-        tuple[ndarray, ndarray]
-            - X variance ratios of shape (n_components,)
-            - Y variance ratios of shape (n_components,)
+        (x_scores, y_scores) : tuple of ndarray
+            The training X-scores and Y-scores.
         """
-        # Convert to arrays and ensure y is 2D (handles pandas DataFrame/Series)
-        X = np.asarray(X, dtype=float)
-        y_array = np.asarray(y, dtype=float)
+        return super().fit_transform(X, y)
+
+    def transform(self, X, y=None):
+        """Project ``X`` (and optionally ``Y``) onto the latent components.
+
+        Returns the X-scores; when ``y`` is given, also returns the Y-scores as
+        an ``(x_scores, y_scores)`` tuple, matching
+        ``sklearn.cross_decomposition.PLSRegression.transform``.
+
+        Note on the Y-scores: the returned Y-scores are the projection of the
+        preprocessed ``Y`` onto ``y_rotations_`` -- the same quantity
+        scikit-learn's ``transform(X, y)`` returns, but *not* the classic
+        NIPALS ``u`` vectors (which scikit-learn stores in its ``y_scores_``
+        attribute). In regression-mode PLS, ``Y`` is deflated by the X-scores,
+        so ``u`` depends on ``X`` and is not recoverable as any linear
+        projection of ``Y``; the rotation projection and ``u`` coincide only
+        under canonical deflation (``PLSCanonical``). This class therefore does
+        not expose a ``y_scores_`` attribute.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples, n_features)
+            Predictor variables to project.
+        y : array-like of shape (n_samples,) or (n_samples, n_targets), optional
+            Response variables to project. If given, Y-scores are also returned.
+
+        Returns
+        -------
+        x_scores : ndarray of shape (n_samples, n_components)
+            Returned when ``y`` is None.
+        (x_scores, y_scores) : tuple of ndarray
+            Returned when ``y`` is given.
+        """
+        return super().transform(X, y)
+
+    def _preprocess(self, X, y) -> Tuple[np.ndarray, np.ndarray]:
+        """Apply the fitted centering and scaling to X and y."""
+        # Convert to arrays and ensure y is 2D (handles pandas DataFrame/Series).
+        X = np.asarray(X, dtype=self.dtype)
+        y_array = np.asarray(y, dtype=self.dtype)
         y = np.atleast_2d(y_array).T if y_array.ndim == 1 else y_array
 
-        # Center X and Y (PLS already centers data, but we
-        # need the original centered versions)
-        X_centered = X - X.mean(axis=0)
-        y_centered = y - y.mean(axis=0)
-
-        # Check for scaling
+        X_preprocessed = X - self.x_mean_
+        y_preprocessed = y - self.y_mean_
         if self.scale:
-            # Scale to unit variance, avoiding division by zero
-            X_centered /= np.maximum(X.std(axis=0, ddof=1), 1.0)
-            y_centered /= np.maximum(y.std(axis=0, ddof=1), 1.0)
+            X_preprocessed /= self.x_std_
+            y_preprocessed /= self.y_std_
 
-        # Total variance in centered data
-        X_total_var = np.var(X_centered, axis=0).sum()
-        y_total_var = np.var(y_centered, axis=0).sum()
+        return X_preprocessed, y_preprocessed
 
-        # Initialize matrices for deflation
-        X_current = X_centered.copy()
-        y_current = y_centered.copy()
+    def _calculate_explained_variance(
+        self, X_preprocessed, y_preprocessed
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Calculate explained variance ratios from fitted scores and loadings.
 
-        X_var_ratios = []
-        y_var_ratios = []
+        Requires fitted training scores and loadings.
+        See the Notes section of :class:`PLSRegression` for the formulas and
+        numerical caveats.
 
-        # For each component, calculate variance explained then deflate
-        for a in range(self.n_components):
-            # Get scores and loadings for component a (using slicing to keep 2D)
-            t_a = self.x_scores_[:, a : a + 1]  # (n_samples, 1)
-            p_a = self.x_loadings_[:, a : a + 1]  # (n_features_X, 1)
-            q_a = self.y_loadings_[:, a : a + 1]  # (n_features_y, 1)
+        Parameters
+        ----------
+        X_preprocessed : ndarray of shape (n_samples, n_features)
+            Training predictors after the fitted centering and scaling.
+        y_preprocessed : ndarray of shape (n_samples, n_targets)
+            Training responses after the fitted centering and scaling.
 
-            # Reconstruct X and y using current component
-            X_hat = t_a @ p_a.T
-            y_hat = t_a @ q_a.T
+        Returns
+        -------
+        x_ratios : ndarray of shape (n_components,)
+            Fraction of total preprocessed X variance explained by each
+            component.
+        y_ratios : ndarray of shape (n_components,)
+            Fraction of total preprocessed Y variance explained by each
+            component.
+        """
+        # Component sums of squares from squared score and loading norms.
+        scores_ss = np.sum(self.x_scores_**2, axis=0)
+        explained_x_ss = scores_ss * np.sum(self.x_loadings_**2, axis=0)
+        explained_y_ss = scores_ss * np.sum(self.y_loadings_**2, axis=0)
 
-            # Variance of current residual before deflation
-            X_var_before = np.var(X_current, axis=0).sum()
-            y_var_before = np.var(y_current, axis=0).sum()
+        # Zero total variance give undefined ratios (NaN)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x_ratios = explained_x_ss / np.sum(X_preprocessed**2)
+            y_ratios = explained_y_ss / np.sum(y_preprocessed**2)
 
-            # Deflate X and y
-            X_current -= X_hat
-            y_current -= y_hat
-
-            # Variance of residual after deflation
-            X_var_after = np.var(X_current, axis=0).sum()
-            y_var_after = np.var(y_current, axis=0).sum()
-
-            # Store variance explained as ratio of total variance
-            X_var_ratios.append((X_var_before - X_var_after) / X_total_var)
-            y_var_ratios.append((y_var_before - y_var_after) / y_total_var)
-
-        return np.array(X_var_ratios), np.array(y_var_ratios)
+        return x_ratios, y_ratios

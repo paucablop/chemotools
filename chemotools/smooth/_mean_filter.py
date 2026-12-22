@@ -34,7 +34,7 @@ class MeanFilter(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstim
 
     mode : str, optional, default="nearest"
         The mode to use for the mean filter. Can be "nearest", "constant", "reflect",
-        "wrap", "mirror" or "interp". Default is "nearest".
+        "wrap" or "mirror". Default is "nearest".
 
     window_size : int, optional
         Deprecated alias for ``window_length``.
@@ -143,6 +143,5 @@ class MeanFilter(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstim
         )
 
         # Mean filter the data
-        for i, x in enumerate(X_):
-            X_[i] = uniform_filter1d(x, size=self.window_length_, mode=self.mode)
-        return X_.reshape(-1, 1) if X_.ndim == 1 else X_
+        X_ = uniform_filter1d(X_, size=self.window_length_, mode=self.mode, axis=1)
+        return X_

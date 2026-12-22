@@ -10,7 +10,6 @@ import re
 import numpy as np
 import pytest
 import sklearn
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.exceptions import NotFittedError
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
@@ -20,6 +19,7 @@ from chemotools.adaptation._piecewise_direct_standardization import (
     PiecewiseDirectStandardization,
 )
 from chemotools.derivative import SavitzkyGolay
+from chemotools.regression import PLSRegression
 from tests.adaptation.conftest import data_diff
 
 
@@ -49,19 +49,39 @@ class TestFit:
 
         # Assert - Check attributes exist with correct shapes
         assert hasattr(model, "n_features_in_")
-        assert hasattr(model, "x_mean_")
-        assert hasattr(model, "coef_")
-        assert hasattr(model, "intercept_")
-        assert model.x_mean_.shape == (X_target.shape[1], 2 * model.window_length + 1)
-        assert model.coef_.shape == (X_target.shape[1], 2 * model.window_length + 1)
-        assert model.intercept_.shape == (X_target.shape[1],)
+        assert hasattr(model, "T_")
+        assert hasattr(model, "bias_")
+        assert model.T_.shape == (X_target.shape[1], X_target.shape[1])
+        assert model.bias_.shape == (X_target.shape[1],)
         assert model.n_features_in_ == X_target.shape[1]
 
         # Assert - Check values are finite and reasonable
-        assert np.all(np.isfinite(model.x_mean_))
-        assert np.all(np.isfinite(model.coef_))
-        assert np.all(np.isfinite(model.intercept_))
-        assert np.all(np.abs(model.coef_) < 100)  # Reasonable magnitude
+        T_dense = model.T_.toarray() if hasattr(model.T_, "toarray") else model.T_
+        assert np.all(np.isfinite(T_dense))
+        assert np.all(np.isfinite(model.bias_))
+        assert np.abs(T_dense).max() < 100
+
+    def test_fit_sets_attributes_band(self, sample_data):
+        """Verifies fit with storage='band' sets coef_band_ and interior indices."""
+        # Arrange
+        X_target, X_source = sample_data
+        w = 5
+
+        # Act
+        model = PiecewiseDirectStandardization(
+            window_length=w, n_components=2, storage="band"
+        ).fit(X_target, X_source=X_source)
+
+        # Assert
+        p = X_target.shape[1]
+        full_win = 2 * w + 1
+        assert model.T_ is None
+        assert model.coef_band_ is not None
+        assert model.coef_band_.shape == (p, full_win)
+        assert np.all(np.isfinite(model.coef_band_))
+        assert model.interior_start_ == w
+        assert model.interior_end_ == p - w
+        assert model.bias_.shape == (p,)
 
     def test_fit_raises_on_shape_mismatch(self, sample_data):
         """Verifies fit raises ValueError when X and X_source have different shapes."""
@@ -73,8 +93,8 @@ class TestFit:
         with pytest.raises(
             ValueError,
             match=re.escape(
-                "X and X_source must have the same shape, got X=(100, 20) and "
-                "X_source=(99, 20)."
+                "X and X_source must have the same shape, got X=(100, 50) and "
+                "X_source=(99, 50)."
             ),
         ):
             model.fit(X_target, X_source=X_source[:-1, :])
@@ -269,8 +289,32 @@ class TestNumericalCorrectness:
 
         # Assert - Results should be bit-for-bit identical
         np.testing.assert_array_equal(result1, result2)
-        np.testing.assert_array_equal(model1.coef_, model2.coef_)
-        np.testing.assert_array_equal(model1.intercept_, model2.intercept_)
+        np.testing.assert_array_equal(model1.bias_, model2.bias_)
+        T1 = model1.T_.toarray() if hasattr(model1.T_, "toarray") else model1.T_
+        T2 = model2.T_.toarray() if hasattr(model2.T_, "toarray") else model2.T_
+        np.testing.assert_array_equal(T1, T2)
+
+    def test_band_and_dense_give_identical_output(self):
+        """Verifies storage='band' produces numerically identical output to 'dense'."""
+        # Arrange
+        rng = np.random.default_rng(7)
+        X_target = rng.normal(size=(30, 20))
+        X_source = X_target * 1.4 + rng.normal(0, 0.05, size=(30, 20))
+        X_test = rng.normal(size=(10, 20))
+
+        # Act
+        pds_dense = PiecewiseDirectStandardization(
+            window_length=3, n_components=2, storage="dense"
+        ).fit(X_target, X_source=X_source)
+        pds_band = PiecewiseDirectStandardization(
+            window_length=3, n_components=2, storage="band"
+        ).fit(X_target, X_source=X_source)
+
+        out_dense = pds_dense.transform(X_test)
+        out_band = pds_band.transform(X_test)
+
+        # Assert - both approaches must agree to near machine precision
+        np.testing.assert_allclose(out_band, out_dense, atol=1e-12)
 
     def test_known_linear_transformation(self):
         """Verifies correct behavior on a known linear transformation."""
@@ -332,9 +376,32 @@ class TestEdgeCases:
 
         # Assert - transformation should still work correctly
         assert X_transformed.shape == X.shape
-        # For edge features with window_length >> n_features, all features are used
-        assert model.x_mean_.shape == (10, 101)  # 2 * 50 + 1
-        assert model.coef_.shape == (10, 101)
+        # T_ is square with shape (n_features, n_features) regardless of window_length
+        assert model.T_.shape == (10, 10)
+        assert model.bias_.shape == (10,)
+
+    def test_window_length_larger_than_features_band(self):
+        """Verifies band storage handles window_length >= n_features gracefully."""
+        # Arrange
+        rng = np.random.default_rng(17)
+        X = rng.normal(size=(50, 10))
+        X_source = X * 1.5 + rng.normal(0, 0.05, size=(50, 10))
+
+        # Act
+        model_dense = PiecewiseDirectStandardization(
+            window_length=50, storage="dense"
+        ).fit(X, X_source=X_source)
+        model_band = PiecewiseDirectStandardization(
+            window_length=50, storage="band"
+        ).fit(X, X_source=X_source)
+        X_test = rng.normal(size=(5, 10))
+
+        # Assert - band and dense agree
+        np.testing.assert_allclose(
+            model_band.transform(X_test),
+            model_dense.transform(X_test),
+            atol=1e-12,
+        )
 
     def test_window_length_equals_one(self):
         """Verifies that minimal window_length of 1 works correctly."""
@@ -350,9 +417,30 @@ class TestEdgeCases:
 
         # Assert
         assert X_transformed.shape == X.shape
-        # Interior features use 3 features, edges use fewer
-        assert model.x_mean_.shape == (20, 3)  # 2 * 1 + 1
-        assert model.coef_.shape == (20, 3)
+        # T_ is always square (n_features, n_features)
+        assert model.T_.shape == (20, 20)
+        assert model.bias_.shape == (20,)
+
+    def test_window_length_equals_one_band(self):
+        """Verifies band storage with minimal window_length=1 agrees with dense."""
+        # Arrange
+        rng = np.random.default_rng(17)
+        X = rng.normal(size=(50, 20))
+        X_source = X * 1.2 + rng.normal(0, 0.1, size=(50, 20))
+        X_test = rng.normal(size=(5, 20))
+
+        model_dense = PiecewiseDirectStandardization(
+            window_length=1, n_components=1, storage="dense"
+        ).fit(X, X_source=X_source)
+        model_band = PiecewiseDirectStandardization(
+            window_length=1, n_components=1, storage="band"
+        ).fit(X, X_source=X_source)
+
+        np.testing.assert_allclose(
+            model_band.transform(X_test),
+            model_dense.transform(X_test),
+            atol=1e-12,
+        )
 
 
 class TestPipeline:
@@ -390,7 +478,7 @@ class TestPipeline:
 
             # Act
             grid.fit(X_target, y_concentration, X_source=X_source)
-            X_test = rng.normal(size=(10, 20))
+            X_test = rng.normal(size=(10, 50))
             y_pred = grid.best_estimator_.predict(X_test)
 
             # Assert

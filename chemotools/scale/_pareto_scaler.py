@@ -19,8 +19,10 @@ from chemotools._doc_mixin import DocLinkMixin
 
 class ParetoScaler(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator):
     """
-    This transformer scales data using a generalized power of the standard deviation,
-    as described by [1]_. It acts as a bridge between Mean Centering (P=0) and
+    This transformer scales data using a generalized power of the standard
+    deviation.
+
+    As described by [1]_, it acts as a bridge between Mean Centering (P=0) and
     Autoscaling (P=1).
 
     Parameters
@@ -82,7 +84,7 @@ class ParetoScaler(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEst
     0.3 or 0.7) may provide a superior balance of signal-to-noise ratio and
     model interpretability compared to fixed Pareto scaling.
 
-    See also
+    See Also
     --------
     sklearn.preprocessing.StandardScaler : Standardize features by removing the mean
     and scaling to unit variance.

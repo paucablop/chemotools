@@ -1,9 +1,9 @@
 """
-The :mod: `chemotools.adaptation._piecewise_direct_standardization`
+The :mod:`chemotools.adaptation._piecewise_direct_standardization`
 module implements the Piecewise Direct Standardization (PDS) transformer
 """
 
-# Author: Ruggero Guerrini
+# Author: Ruggero Guerrini & Pau Cabaneros
 # Licence: MIT
 
 import warnings
@@ -11,11 +11,11 @@ from numbers import Integral
 
 import numpy as np
 from sklearn.base import BaseEstimator, OneToOneFeatureMixin, TransformerMixin
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.utils._param_validation import Interval
+from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.regression import PLSRegression
 
 
 class PiecewiseDirectStandardization(
@@ -29,31 +29,52 @@ class PiecewiseDirectStandardization(
 
     Parameters
     ----------
-    window_length : int
+    window_length : int, default=25
         Half-width (w) of the local spectral window used in PDS
 
-    n_components : int
+    n_components : int, default=2
         Number of components to keep for PLS model
 
-    scale : bool, default = True
+    scale : bool, default=True
         Whether to scale X and Y in the PLS model
+
+    storage : str {"dense", "band"}, default="dense"
+        Storage format for the regression coefficients.
+
+        - ``"dense"`` stores the full ``(n_features, n_features)`` matrix.
+          Fastest when ``n_features`` is small enough that the matrix fits in CPU
+          cache (roughly ``n_features`` ≤ 1 500 at float64).
+        - ``"band"`` stores coefficients in a compact
+          ``(n_features, 2 * window_length + 1)`` array and exploits the band
+          structure in :meth:`transform` via a strided sliding-window view and
+          ``einsum``.  Fastest when ``n_features`` is large (roughly
+          ``n_features`` > 1 500), and uses ~2–5 % of the memory of ``"dense"``.
 
     Attributes
     ----------
     n_features_in_ : int
         Number of features seen during fit (set automatically by sklearn).
 
-    x_mean_ : np.ndarray of shape (n_features, 2 * window_length + 1) or None
-        Mean of the local X window for each feature. None if fitted with X_source=None
-        (identity transformation).
+    T_ : np.ndarray of shape (n_features, n_features), or None.
+        Banded transformation matrix.  Dense ndarray when ``storage="dense"``.
+        ``None`` when ``storage="band"`` or when fitted without ``X_source``.
 
-    coef_ : np.ndarray of shape (n_features, 2 * window_length + 1) or None
-        Regression coefficients for each local PLS model. None if fitted with
-        X_source=None (identity transformation).
+    coef_band_ : np.ndarray of shape (n_features, 2 * window_length + 1), or None.
+        Packed band of per-feature PLS coefficients.  Set only when
+        ``storage="band"``; ``None`` otherwise.
 
-    intercept_ : np.ndarray of shape (n_features,) or None
-        Intercept term for each local PLS model. None if fitted with X_source=None
-        (identity transformation).
+    interior_start_ : int
+        Index of the first feature whose local window is fully interior
+        (``window_length``).  Set only when ``storage="band"``.
+
+    interior_end_ : int
+        One past the last interior feature (``n_features - window_length``).
+        Set only when ``storage="band"``.
+
+    bias_ : np.ndarray of shape (n_features,), or None
+        Precomputed per-feature bias that absorbs local PLS centering, allowing
+        :meth:`transform` to avoid per-sample intermediate allocations. None if
+        fitted with X_source=None.
 
     x_source_provided_ : bool
         Boolean flag indicating if X_source was provided during fitting.
@@ -63,6 +84,11 @@ class PiecewiseDirectStandardization(
     ------
     ValueError
         If X and X_source do not have the same shape.
+    ValueError
+        If ``n_components`` exceeds ``n_samples``.
+    ValueError
+        If ``n_components`` exceeds the minimum window size at the boundaries
+        (``window_length + 1``).
 
     See Also
     --------
@@ -101,13 +127,15 @@ class PiecewiseDirectStandardization(
         "window_length": [Interval(Integral, 1, None, closed="left")],
         "n_components": [Interval(Integral, 1, None, closed="left")],
         "scale": ["boolean"],
+        "storage": [StrOptions({"dense", "band"})],
     }
 
-    # Fitted attributes (set during fit, typed for type checkers)
     n_features_in_: int
-    x_mean_: np.ndarray | None
-    coef_: np.ndarray | None
-    intercept_: np.ndarray | None
+    T_: np.ndarray | None
+    coef_band_: np.ndarray | None
+    interior_start_: int
+    interior_end_: int
+    bias_: np.ndarray | None
     x_source_provided_: bool
 
     def __init__(
@@ -115,10 +143,12 @@ class PiecewiseDirectStandardization(
         window_length: int = 25,
         n_components: int = 2,
         scale: bool = True,
+        storage: str = "dense",
     ):
         self.window_length = window_length
         self.n_components = n_components
         self.scale = scale
+        self.storage = storage
 
     def fit(
         self, X: np.ndarray, y=None, *, X_source: np.ndarray | None = None
@@ -149,12 +179,6 @@ class PiecewiseDirectStandardization(
         # Check that X is a 2D array and has only finite values
         X = validate_data(self, X, ensure_2d=True, reset=True, dtype=np.float64)
 
-        # Validate n_components
-        if self.n_components > X.shape[0]:
-            raise ValueError(
-                f"n_components={self.n_components} must be <= n_samples={X.shape[0]}"
-            )
-
         # If X_source is None, default to identity transformation
         if X_source is None:
             warnings.warn(
@@ -162,10 +186,16 @@ class PiecewiseDirectStandardization(
                 "transformation."
             )
             self.x_source_provided_ = False
-            self.x_mean_ = None
-            self.coef_ = None
-            self.intercept_ = None
+            self.T_ = None
+            self.coef_band_ = None
+            self.bias_ = None
             return self
+
+        # Validate n_components against n_samples
+        if self.n_components > X.shape[0]:
+            raise ValueError(
+                f"n_components={self.n_components} must be <= n_samples={X.shape[0]}"
+            )
 
         # Check that X_source is a 2D array and has only finite values
         X_source = validate_data(
@@ -179,32 +209,77 @@ class PiecewiseDirectStandardization(
                 f"got X={X.shape} and X_source={X_source.shape}."
             )
 
-        self.x_source_provided_ = True
-        p = X.shape[1]
+        n_features = X.shape[1]
 
-        max_win = 2 * self.window_length + 1
-        self.x_mean_ = np.zeros((p, max_win), dtype=np.float64)
-        self.coef_ = np.zeros((p, max_win), dtype=np.float64)
-        self.intercept_ = np.empty(p, dtype=np.float64)
+        # Validate n_components against the minimum window size at the boundaries
+        min_win_size = self.window_length + 1
+        if self.n_components > min_win_size:
+            raise ValueError(
+                f"n_components={self.n_components} cannot be strictly greater than "
+                f"the minimum window size at the boundaries ({min_win_size}). "
+                f"Please decrease n_components or increase window_length."
+            )
 
-        for i in range(p):
+        full_win = 2 * self.window_length + 1
+
+        # Pre-allocate storage.  For "band" we skip the (n×n) matrix entirely.
+        _coef_band: np.ndarray | None = None
+        _T: np.ndarray | None = None
+        if self.storage == "band":
+            _coef_band = np.zeros((n_features, full_win), dtype=np.float64)
+        else:  # dense
+            _T = np.zeros((n_features, n_features), dtype=np.float64)
+
+        self.bias_ = np.zeros(n_features, dtype=np.float64)
+
+        for i in range(n_features):
             l_lim = max(0, i - self.window_length)
-            r_lim = min(p, i + self.window_length + 1)
-            win_size = r_lim - l_lim
+            r_lim = min(n_features, i + self.window_length + 1)
 
+            # Fit local PLS model
             model = PLSRegression(
                 n_components=self.n_components,
                 scale=self.scale,
             ).fit(X[:, l_lim:r_lim], X_source[:, i])
 
-            self.x_mean_[i, :win_size] = X[:, l_lim:r_lim].mean(axis=0)
-            self.coef_[i, :win_size] = model.coef_.ravel()
-            self.intercept_[i] = model.intercept_[0]
+            coef = model.coef_.ravel()
+            mean = X[:, l_lim:r_lim].mean(axis=0)
+            intercept = model.intercept_[0]
+
+            # Store coefficients in the appropriate structure
+            if self.storage == "band":
+                assert _coef_band is not None
+                _coef_band[i, : r_lim - l_lim] = coef
+            else:  # dense
+                assert _T is not None
+                _T[l_lim:r_lim, i] = coef
+
+            # Precalculate the shifted bias
+            self.bias_[i] = intercept - np.dot(mean, coef)
+
+        # Finalise fitted attributes
+        if self.storage == "band":
+            self.coef_band_ = _coef_band
+            # Clamp so that interior_start_ <= interior_end_ and both are in
+            # [0, n_features].  When window_length >= n_features there are no
+            # interior features and every feature is handled by the boundary
+            # loop in transform().
+            self.interior_start_ = min(self.window_length, n_features)
+            self.interior_end_ = max(
+                n_features - self.window_length, self.interior_start_
+            )
+            self.T_ = None
+        else:  # dense
+            self.T_ = _T
+            self.coef_band_ = None
+
+        self.x_source_provided_ = True
+
         return self
 
     def transform(self, X) -> np.ndarray:
         """
-        Use the trained model to transform the source data
+        Use the trained model to transform the target data
 
         Parameters
         ----------
@@ -216,34 +291,38 @@ class PiecewiseDirectStandardization(
         X_transformed : np.ndarray of shape (n_samples, n_features)
             Data transformed
         """
-        # Verify that the model was trained
-        check_is_fitted(self)
+        check_is_fitted(self, ["x_source_provided_"])
+        X = validate_data(self, X, ensure_2d=True, reset=False, dtype=np.float64)
 
-        # Check the data
-        X = validate_data(
-            self,
-            X,
-            ensure_2d=True,
-            reset=False,
-            dtype=np.float64,
-        )
-
-        # If fitted as identity, return X unchanged
         if not self.x_source_provided_:
             return X
 
-        # Type assertions for type checker - these are guaranteed non-None when
-        # x_source_provided_ is True
-        assert self.x_mean_ is not None
-        assert self.coef_ is not None
-        assert self.intercept_ is not None
+        assert self.bias_ is not None
 
-        X_transformed = np.zeros(X.shape)
-        for i in range(self.n_features_in_):
-            l_lim = max(0, i - self.window_length)
-            r_lim = min(self.n_features_in_, i + self.window_length + 1)
-            win_size = r_lim - l_lim
+        if self.storage == "band":
+            assert self.coef_band_ is not None
+            full_win = 2 * self.window_length + 1
+            is_ = self.interior_start_
+            ie_ = self.interior_end_
+            p = X.shape[1]
+            out = np.empty_like(X)
+            if is_ < ie_:
+                # Zero-copy strided view: shape (n_samples, n_interior, full_win)
+                X_wins = np.lib.stride_tricks.sliding_window_view(X, full_win, axis=1)
+                # Interior features all share the same window width — one einsum call
+                out[:, is_:ie_] = np.einsum(
+                    "nfw,fw->nf",
+                    X_wins[:, : ie_ - is_],
+                    self.coef_band_[is_:ie_],
+                    optimize=True,
+                )
+            # Boundary features (2 * window_length of them total) — small loop.
+            # When window_length >= n_features every feature is a boundary feature.
+            for i in list(range(is_)) + list(range(ie_, p)):
+                lo = max(0, i - self.window_length)
+                r = min(p, i + self.window_length + 1)
+                out[:, i] = X[:, lo:r] @ self.coef_band_[i, : r - lo]
+            return np.asarray(out + self.bias_)
 
-            X_win = X[:, l_lim:r_lim] - self.x_mean_[i, :win_size]
-            X_transformed[:, i] = X_win @ self.coef_[i, :win_size] + self.intercept_[i]
-        return X_transformed
+        assert self.T_ is not None
+        return np.asarray(X @ self.T_ + self.bias_)

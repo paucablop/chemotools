@@ -43,7 +43,10 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
 
     mode : str, optional
         The mode to use for the Savitzky-Golay filter. Can be "nearest", "constant",
-        "reflect", "wrap", "mirror" or "interp". Default is "nearest".
+        "wrap", "mirror" or "interp". Default is "nearest".
+
+    axis : int, optional
+        Axis along which the filter is applied. Default is 1 (feature axis).
 
     Attributes
     ----------
@@ -93,6 +96,14 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
         )
         self.polyorder = polyorder
         self.polynomial_order = polynomial_order
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore old pickles that stored only deprecated polynomial aliases."""
+        super().__setstate__(state)
+        if "polyorder" not in self.__dict__ and "polynomial_order" in self.__dict__:
+            self.polyorder = self.polynomial_order
+        if "polynomial_order" not in self.__dict__:
+            self.polynomial_order = DEPRECATED_PARAMETER
 
     def fit(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
