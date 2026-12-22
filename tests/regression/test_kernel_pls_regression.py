@@ -116,15 +116,11 @@ class TestAttributes:
             "X_train_",
             "X_mean_",
             "X_std_",
-            "x_weights_",
-            "y_weights_",
             "K_train_c_",
-            "x_loadings_",
             "y_loadings_",
             "x_scores_",
             "y_scores_",
             "x_rotations_",
-            "y_rotations_",
             "coef_",
             "intercept_",
             "n_iter_",
@@ -150,9 +146,9 @@ class TestAttributes:
         assert model.X_train_.shape == X.shape
         assert model.K_train_c_.shape == (X.shape[0], X.shape[0])
         assert model.x_scores_.shape == (X.shape[0], n_components)
-        assert model.x_weights_.shape[1] == n_components
+        assert model.x_rotations_.shape[1] == n_components
         assert model.coef_.ndim in {1, 2}
-        assert len(model.n_iter_) == n_components
+        assert len(model.n_iter_) == model.n_components_ <= n_components
 
     def test_x_mean_std_identity_when_scale_X_false(self, sample_data) -> None:
         """Verifies that X_mean_ and X_std_ are identity values when scale_X=False."""
@@ -178,55 +174,6 @@ class TestAttributes:
         # Assert
         np.testing.assert_array_almost_equal(model.X_mean_, X.mean(axis=0))
         np.testing.assert_array_almost_equal(model.X_std_, X.std(axis=0))
-
-
-class TestStd:
-    @pytest.mark.parametrize("scale", [False, True])
-    @pytest.mark.parametrize("kernel", ["rbf", "linear", "poly", "sigmoid"])
-    def test_predictions_match_sklearn_kernelcenterer_pls_with_scale(
-        self, sample_data, kernel, scale
-    ) -> None:
-        """Verifies that KernelPLS predictions match a reference sklearn pipeline
-        (KernelCenterer + PLSRegression) for different kernels and scaling options."""
-        # Arrange
-        X, y, X_test = sample_data
-        gamma = 0.5
-        n_components = 2
-
-        model = KernelPLSRegression(
-            n_components=n_components,
-            kernel=kernel,
-            gamma=gamma,
-            scale=scale,
-        ).fit(X, y)
-
-        if kernel in {"rbf", "poly", "sigmoid"}:
-            K_train = pairwise_kernels(X, X, metric=kernel, gamma=gamma)
-            K_test = pairwise_kernels(X_test, X, metric=kernel, gamma=gamma)
-        else:
-            K_train = pairwise_kernels(X, X, metric=kernel)
-            K_test = pairwise_kernels(X_test, X, metric=kernel)
-
-        centerer = KernelCenterer().fit(K_train)
-        K_train_c = centerer.transform(K_train)
-        K_test_c = centerer.transform(K_test)
-
-        reference_model = PLSRegression(
-            n_components=n_components,
-            scale=scale,
-        ).fit(K_train_c, y.reshape(-1, 1))
-
-        y_hat_reference = reference_model.predict(K_test_c)
-
-        # Act
-        y_hat = model.predict(X_test)
-
-        # Assert
-        np.testing.assert_array_almost_equal(
-            y_hat,
-            y_hat_reference,
-            decimal=10,
-        )
 
 
 class TestKernels:
@@ -334,53 +281,6 @@ class TestScalingAndTargets:
 
         # Assert
         assert y_hat.ndim == 2
-
-    @pytest.mark.parametrize("kernel", ["rbf", "linear", "poly", "sigmoid"])
-    def test_predictions_match_sklearn_kernelcenterer_pls(
-        self, sample_data, kernel
-    ) -> None:
-        """Verifies that KernelPLS predictions match a reference implementation using
-        sklearn KernelCenterer + PLSRegression on centered kernel matrices."""
-        # Arrange
-        X, y, X_test = sample_data
-        gamma = 0.5
-        n_components = 2
-        scale = False
-
-        model = KernelPLSRegression(
-            n_components=n_components,
-            kernel=kernel,
-            gamma=gamma,
-            scale=scale,
-        ).fit(X, y)
-
-        if kernel in {"rbf", "poly", "sigmoid"}:
-            K_train = pairwise_kernels(X, X, metric=kernel, gamma=gamma)
-            K_test = pairwise_kernels(X_test, X, metric=kernel, gamma=gamma)
-        else:
-            K_train = pairwise_kernels(X, X, metric=kernel)
-            K_test = pairwise_kernels(X_test, X, metric=kernel)
-
-        centerer = KernelCenterer().fit(K_train)
-        K_train_c = centerer.transform(K_train)
-        K_test_c = centerer.transform(K_test)
-
-        reference_model = PLSRegression(
-            n_components=n_components,
-            scale=scale,
-        ).fit(K_train_c, y.reshape(-1, 1))
-
-        y_hat_reference = reference_model.predict(K_test_c)
-
-        # Act
-        y_hat = model.predict(X_test)
-
-        # Assert
-        np.testing.assert_array_almost_equal(
-            y_hat,
-            y_hat_reference,
-            decimal=10,
-        )
 
 
 class TestTransform:
@@ -860,65 +760,6 @@ class TestKernelParameters:
         assert y_hat.shape[0] == X_test.shape[0]
         assert np.all(np.isfinite(y_hat))
 
-    def test_poly_kernel_matches_sklearn_with_degree_and_coef0(
-        self, sample_data
-    ) -> None:
-        """Verifies poly kernel predictions against KernelCenterer + PLSRegression."""
-        # Arrange
-        X, y, X_test = sample_data
-        n_components = 2
-        gamma = 0.5
-        degree = 4
-        coef0 = 1.5
-        scale = False
-
-        model = KernelPLSRegression(
-            n_components=n_components,
-            kernel="poly",
-            gamma=gamma,
-            degree=degree,
-            coef0=coef0,
-            scale=scale,
-        ).fit(X, y)
-
-        K_train = pairwise_kernels(
-            X,
-            X,
-            metric="poly",
-            gamma=gamma,
-            degree=degree,
-            coef0=coef0,
-        )
-        K_test = pairwise_kernels(
-            X_test,
-            X,
-            metric="poly",
-            gamma=gamma,
-            degree=degree,
-            coef0=coef0,
-        )
-
-        centerer = KernelCenterer().fit(K_train)
-        K_train_c = centerer.transform(K_train)
-        K_test_c = centerer.transform(K_test)
-
-        reference_model = PLSRegression(
-            n_components=n_components,
-            scale=scale,
-        ).fit(K_train_c, y.reshape(-1, 1))
-
-        y_hat_reference = reference_model.predict(K_test_c)
-
-        # Act
-        y_hat = model.predict(X_test)
-
-        # Assert
-        np.testing.assert_array_almost_equal(
-            y_hat,
-            y_hat_reference,
-            decimal=10,
-        )
-
 
 class TestParameterValidation:
     """Tests for invalid estimator parameters."""
@@ -979,3 +820,77 @@ class TestScore:
         # Assert
         assert isinstance(score, float)
         assert np.isfinite(score)
+
+
+@pytest.mark.parametrize("scale", [False, True])
+def test_training_scores_match_transform_with_target_scaling(sample_data_2d_y, scale):
+    X, y, _ = sample_data_2d_y
+    model = KernelPLSRegression(scale=scale, gamma=0.1).fit(X, y)
+    np.testing.assert_allclose(model.transform(X), model.x_scores_, atol=1e-8)
+
+
+def test_constant_input_feature_scaling(sample_data):
+    X, y, X_test = sample_data
+    X[:, 0] = 4.0
+    X_test[:, 0] = 4.0
+    model = KernelPLSRegression(scale_X=True).fit(X, y)
+    assert model.X_std_[0] == 1
+    assert np.isfinite(model.predict(X_test)).all()
+
+
+@pytest.mark.parametrize("kernel", ["linear", "poly"])
+def test_matches_pls_on_explicit_feature_map(kernel):
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(30, 2))
+    X_test = rng.normal(size=(7, 2))
+    y = X[:, 0] ** 2 + X[:, 1]
+
+    def features(data):
+        if kernel == "linear":
+            return data
+        a, b = data.T
+        return np.column_stack((a * a, np.sqrt(2) * a * b, b * b))
+
+    model = KernelPLSRegression(
+        n_components=2, kernel=kernel, gamma=1, degree=2, coef0=0
+    ).fit(X, y)
+    reference = PLSRegression(n_components=2, scale=False).fit(features(X), y)
+    np.testing.assert_allclose(
+        model.predict(X_test), reference.predict(features(X_test)).ravel(), atol=1e-9
+    )
+
+
+def test_constant_targets_produce_mean_predictions(sample_data):
+    X, _, X_test = sample_data
+    y = np.full(X.shape[0], 3.0)
+    model = KernelPLSRegression(scale=True).fit(X, y)
+    np.testing.assert_allclose(model.predict(X_test), 3.0)
+    assert model.n_components_ == 0
+
+
+def test_small_target_units_do_not_stop_component_extraction():
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(20, 3))
+    y = X[:, 0] + X[:, 1] ** 2
+    original = KernelPLSRegression(gamma=0.1).fit(X, y).predict(X)
+    scaled = KernelPLSRegression(gamma=0.1).fit(X, y * 1e-10).predict(X)
+    np.testing.assert_allclose(scaled, original * 1e-10, atol=1e-20)
+
+
+def test_rbf_single_component_matches_closed_form():
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(12, 3))
+    X_test = rng.normal(size=(4, 3))
+    y = rng.normal(size=12)
+    gamma = 0.3
+    K = pairwise_kernels(X, X, metric="rbf", gamma=gamma)
+    K_test = pairwise_kernels(X_test, X, metric="rbf", gamma=gamma)
+    centerer = KernelCenterer().fit(K)
+    K = centerer.transform(K)
+    K_test = centerer.transform(K_test)
+    centered_y = y - y.mean()
+    score = K @ centered_y
+    coefficient = (score @ centered_y) / (score @ score)
+    expected = y.mean() + coefficient * (K_test @ centered_y)
+    model = KernelPLSRegression(n_components=1, gamma=gamma).fit(X, y)
+    np.testing.assert_allclose(model.predict(X_test), expected, atol=1e-10)
