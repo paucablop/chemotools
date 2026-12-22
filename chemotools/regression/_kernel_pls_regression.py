@@ -1,4 +1,7 @@
-"""Kernel partial least squares regression in the kernel feature space."""
+"""
+The :mod:`chemotools.regression._kernel_pls_regression` module implements
+Kernel PLS regression.
+"""
 
 # Authors: Ruggero Guerrini
 # License: MIT
@@ -15,59 +18,102 @@ from sklearn.utils.validation import check_is_fitted, validate_data
 
 
 class KernelPLSRegression(RegressorMixin, TransformerMixin, BaseEstimator):
-    """Kernel partial least squares regression.
+    """
+    Kernel Partial Least Squares (KernelPLSRegression) regression.
 
-    Extract latent variables by iteratively deflating the centered kernel
-    matrix and the centered targets, following Rosipal and Trejo [1]_. The
-    resulting model differs from applying ordinary PLS to the columns of the
-    kernel matrix.
+    Implements non-linear regression by applying the kernel trick to map
+    input data into a feature space, followed by PLS regression in that space.
+    Latent variables are extracted by iteratively deflating the centered kernel
+    matrix and the centered targets, following the algorithm in [1]_.
 
     Parameters
     ----------
     n_components : int, default=2
-        Maximum number of latent variables.
-    kernel : {"rbf", "linear", "poly", "sigmoid"}, default="rbf"
-        Kernel function. The sigmoid kernel is not positive semidefinite for
-        all parameter choices, so it need not represent an RKHS.
+        Maximum number of PLS components to extract. Must not exceed the
+        number of training samples.
+
+    kernel : str, default="rbf"
+        Kernel function to use. Supported: ``"rbf"``, ``"linear"``,
+        ``"poly"``, ``"sigmoid"``.
+
     gamma : float, default=1.0
-        Kernel coefficient for rbf, poly and sigmoid.
+        Kernel coefficient for ``"rbf"``, ``"poly"``, and ``"sigmoid"``.
+
     degree : int, default=3
-        Polynomial kernel degree.
+        Degree for the ``"poly"`` kernel. Ignored by other kernels.
+
     coef0 : float, default=1.0
-        Independent term for poly and sigmoid.
+        Independent term for ``"poly"`` and ``"sigmoid"`` kernels.
+        Ignored by other kernels.
+
     scale_X : bool, default=False
-        Standardize input features before calculating the kernel, using the
-        population standard deviation. Constant features have scale one.
+        If True, standardize each feature of X before computing the kernel,
+        using the population standard deviation. Constant features use a
+        scale of one.
+
     scale : bool, default=False
-        Scale each centered target to unit sample standard deviation. This
-        does not scale the columns of the kernel matrix.
+        If True, scale each centered target to unit sample standard deviation.
+        The kernel matrix is centered but not scaled.
 
     Attributes
     ----------
+    n_features_in_ : int
+        Number of features seen during fit.
+
     X_train_ : ndarray of shape (n_samples, n_features)
-        Training data after optional input scaling.
-    X_mean_, X_std_ : ndarray of shape (n_features,)
-        Input preprocessing parameters.
-    K_train_c_ : ndarray of shape (n_samples, n_samples)
-        Centered training kernel.
+        Training data stored for kernel computation at predict time, after
+        optional input scaling.
+
+    X_mean_ : ndarray of shape (n_features,)
+        Per-feature mean used for input scaling. A zero vector when
+        ``scale_X=False``.
+
+    X_std_ : ndarray of shape (n_features,)
+        Per-feature scale used for input scaling. A vector of ones when
+        ``scale_X=False``; constant features have a scale of one.
+
     K_fit_rows_ : ndarray of shape (n_samples,)
-        Training kernel column means.
+        Per-column mean of the training kernel matrix, used for centering.
+
     K_fit_all_ : float
-        Training kernel grand mean.
-    x_scores_, y_scores_ : ndarray of shape (n_samples, n_components)
-        Latent scores. Columns are zero if extraction stopped early.
+        Global mean of the training kernel matrix, used for centering.
+
+    K_train_c_ : ndarray of shape (n_samples, n_samples)
+        Centered training kernel matrix.
+
+    x_scores_ : ndarray of shape (n_samples, n_components)
+        PLS X scores on the training data. Columns are zero when extraction
+        stops before the requested number of components.
+
+    y_scores_ : ndarray of shape (n_samples, n_components)
+        PLS Y scores on the training data. Columns are zero when extraction
+        stops before the requested number of components.
+
     x_rotations_ : ndarray of shape (n_samples, n_components)
-        Kernel-space projection used by transform.
+        Kernel-space projection used to compute scores with ``transform``.
+
     y_loadings_ : ndarray of shape (n_targets, n_components)
-        Target loadings in the preprocessed target space.
+        PLS Y loadings in the centered and optionally scaled target space.
+
     coef_ : ndarray of shape (n_targets, n_samples)
         Dual regression coefficients in the original target units.
+
     intercept_ : ndarray of shape (n_targets,)
-        Target means.
-    y_mean_, y_std_ : ndarray of shape (n_targets,)
-        Target preprocessing parameters; y_std_ is one when scale=False.
+        Mean of each target used as the prediction intercept.
+
+    y_mean_ : ndarray of shape (n_targets,)
+        Mean of each target computed during fit.
+
+    y_std_ : ndarray of shape (n_targets,)
+        Per-target scale used during fit. A vector of ones when ``scale=False``;
+        constant targets have a scale of one.
+
+    y_was_1d_ : bool
+        True if y was passed as a 1D array in fit.
+
     n_iter_ : list of int
-        Iterations used for each extracted component.
+        Number of iterations for each extracted component.
+
     n_components_ : int
         Number of components actually extracted.
 
@@ -76,22 +122,30 @@ class KernelPLSRegression(RegressorMixin, TransformerMixin, BaseEstimator):
     Coefficients and rotations refer to training samples, not original input
     features, and must not be interpreted as spectral loadings or coefficients.
     The centered kernel requires quadratic storage in the number of samples.
+    The sigmoid kernel is not positive semidefinite for all parameter choices,
+    so it does not always define a reproducing kernel Hilbert space.
 
     References
     ----------
-    .. [1] Rosipal, R. and Trejo, L. J. (2001), Kernel Partial Least Squares
-       Regression in Reproducing Kernel Hilbert Space, JMLR 2, 97-123.
+    .. [1] Rosipal, R. & Trejo, L. J. (2001).
+        Kernel Partial Least Squares Regression in Reproducing Kernel
+        Hilbert Space. Journal of Machine Learning Research, 2, 97-123.
+        https://www.jmlr.org/papers/volume2/rosipal01a/rosipal01a.pdf
 
     Examples
     --------
     >>> import numpy as np
     >>> from chemotools.regression import KernelPLSRegression
     >>> rng = np.random.default_rng(42)
-    >>> X = rng.normal(size=(30, 3))
-    >>> y = X[:, 0] ** 2
-    >>> model = KernelPLSRegression(n_components=2, gamma=0.5).fit(X, y)
-    >>> model.predict(X[:5]).shape
-    (5,)
+    >>> X = rng.normal(size=(100, 20))
+    >>> X_test = rng.normal(size=(10, 20))
+    >>> y = np.sin(X[:, 0]) + 0.5 * X[:, 1]**2 + 0.1 * rng.normal(size=100)
+    >>> model = KernelPLSRegression(n_components=2, kernel="rbf", gamma=0.5)
+    >>> model.fit(X, y)
+    KernelPLSRegression(gamma=0.5)
+    >>> y_hat = model.predict(X_test)
+    >>> y_hat.shape
+    (10,)
     """
 
     _parameter_constraints = {
@@ -128,7 +182,22 @@ class KernelPLSRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         return tags
 
     def apply_kernel(self, X: np.ndarray, X2: np.ndarray) -> np.ndarray:
-        """Compute the kernel matrix between two sets of samples."""
+        """
+        Compute the kernel matrix between two sets of samples.
+
+        Parameters
+        ----------
+        X : ndarray of shape (n_samples, n_features)
+            First set of input samples.
+
+        X2 : ndarray of shape (n_samples_2, n_features)
+            Second set of input samples.
+
+        Returns
+        -------
+        K : ndarray of shape (n_samples, n_samples_2)
+            Kernel matrix between X and X2.
+        """
         params = {}
         if self.kernel in {"rbf", "poly", "sigmoid"}:
             params["gamma"] = self.gamma
@@ -139,11 +208,38 @@ class KernelPLSRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         return pairwise_kernels(X, X2, metric=self.kernel, **params)
 
     def center_kernel(self, K: np.ndarray) -> np.ndarray:
-        """Center a kernel matrix using the fitted training statistics."""
+        """
+        Center a kernel matrix using the training kernel statistics.
+
+        Parameters
+        ----------
+        K : ndarray of shape (n_samples, n_samples_train)
+            Kernel matrix between input samples and training samples.
+
+        Returns
+        -------
+        K_centered : ndarray of shape (n_samples, n_samples_train)
+            Centered kernel matrix.
+        """
         return K - self.K_fit_rows_ - K.mean(axis=1, keepdims=True) + self.K_fit_all_
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> "KernelPLSRegression":
-        """Fit the kernel PLS model to input samples X and targets y."""
+        """
+        Fit the KernelPLSRegression model.
+
+        Parameters
+        ----------
+        X : ndarray of shape (n_samples, n_features)
+            Training input data.
+
+        y : ndarray of shape (n_samples,) or (n_samples, n_targets)
+            Target values.
+
+        Returns
+        -------
+        self : KernelPLSRegression
+            Fitted estimator.
+        """
         self._validate_params()
         X, y = validate_data(
             self, X, y, dtype=np.float64, multi_output=True, y_numeric=True, reset=True
@@ -241,10 +337,34 @@ class KernelPLSRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         )
 
     def transform(self, X: np.ndarray) -> np.ndarray:
-        """Project samples into the kernel PLS latent space."""
+        """
+        Project X into the PLS latent space (kernel scores).
+
+        Parameters
+        ----------
+        X : ndarray of shape (n_samples, n_features)
+            Input data to project.
+
+        Returns
+        -------
+        T : ndarray of shape (n_samples, n_components)
+            Kernel scores (latent variables).
+        """
         return self._centered_kernel(X) @ self.x_rotations_
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        """Predict targets for samples X."""
+        """
+        Predict using the trained model.
+
+        Parameters
+        ----------
+        X : ndarray of shape (n_samples, n_features)
+            Input data for prediction.
+
+        Returns
+        -------
+        y_pred : ndarray of shape (n_samples,) or (n_samples, n_targets)
+            Predicted values. The shape follows the target passed to fit.
+        """
         y_pred = self._centered_kernel(X) @ self.coef_.T + self.intercept_
         return y_pred[:, 0] if self.y_was_1d_ else y_pred
