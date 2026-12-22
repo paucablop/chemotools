@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import sklearn
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
 from sklearn.exceptions import NotFittedError
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
@@ -78,6 +79,55 @@ class TestFit:
 
 class TestTransform:
     """Tests for the transform method behavior."""
+
+    def test_scale_restores_source_units(self):
+        """Scaling should return projected data in the source domain units."""
+        X_target = np.array([[-2.0, -1.0], [-1.0, 2.0], [1.0, -2.0], [2.0, 1.0]])
+        X_source = X_target * np.array([3.0, 5.0]) + np.array([10.0, 20.0])
+        model = SubspaceAlignment(n_components=2, scale=True)
+
+        X_transformed = model.fit(X_target, X_source=X_source).transform(X_target)
+
+        np.testing.assert_allclose(X_transformed, X_source, atol=1e-12)
+
+    def test_scale_restores_source_units_with_fewer_components(self):
+        """The reduced projection should be returned in source units."""
+        rng = np.random.default_rng(42)
+        X_target = rng.normal(size=(30, 4)) * [1.0, 2.0, 3.0, 4.0] + 1.0
+        X_source = rng.normal(size=(25, 4)) * [2.0, 4.0, 6.0, 8.0] + 5.0
+        X_test = rng.normal(size=(6, 4))
+        n_components = 2
+
+        target_scaled = (X_target - X_target.mean(axis=0)) / X_target.std(axis=0)
+        source_scaled = (X_source - X_source.mean(axis=0)) / X_source.std(axis=0)
+        target_basis = PCA(n_components=n_components).fit(target_scaled).components_
+        source_basis = PCA(n_components=n_components).fit(source_scaled).components_
+        X_test_scaled = (X_test - X_target.mean(axis=0)) / X_target.std(axis=0)
+        expected = (
+            X_test_scaled
+            @ target_basis.T
+            @ target_basis
+            @ source_basis.T
+            @ source_basis
+        ) * X_source.std(axis=0) + X_source.mean(axis=0)
+
+        model = SubspaceAlignment(n_components=n_components, scale=True)
+        result = model.fit(X_target, X_source=X_source).transform(X_test)
+
+        np.testing.assert_allclose(result, expected, atol=1e-12)
+
+    def test_scale_with_constant_source_feature(self):
+        """A constant source feature should remain finite and at its mean."""
+        rng = np.random.default_rng(42)
+        X_target = rng.normal(size=(20, 3))
+        X_source = rng.normal(size=(20, 3)) * [2.0, 4.0, 1.0] + [5.0, 6.0, 7.0]
+        X_source[:, 2] = 7.0
+        model = SubspaceAlignment(n_components=1, scale=True)
+
+        result = model.fit(X_target, X_source=X_source).transform(X_target)
+
+        assert np.isfinite(result).all()
+        np.testing.assert_allclose(result[:, 2], 7.0, atol=1e-12)
 
     def test_transform_preserves_shape(self, sample_data):
         """Verifies that the output shape matches both input X and X_source."""

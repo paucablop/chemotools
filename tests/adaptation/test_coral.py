@@ -16,6 +16,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.exceptions import NotFittedError
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils.estimator_checks import check_estimator
 
 from chemotools.adaptation import CORAL
@@ -324,6 +325,25 @@ class TestEdgeCases:
 
 class TestPipeline:
     """Tests for sklearn Pipeline and metadata routing integration."""
+
+    def test_pipeline_source_uses_same_preprocessing(self):
+        """The source data must be transformed by the fitted pipeline scaler."""
+        rng = np.random.default_rng(42)
+        X_target = rng.normal(size=(30, 4)) * 2 + 3
+        X_source = rng.normal(size=(25, 4)) * 4 - 2
+        scaler = StandardScaler().fit(X_target)
+        X_source_scaled = scaler.transform(X_source)
+        pipe = Pipeline([("scaler", scaler), ("coral", CORAL())])
+
+        pipe.fit(X_target, coral__X_source=X_source_scaled)
+
+        np.testing.assert_allclose(
+            pipe.named_steps["coral"].X_source_mean_, X_source_scaled.mean(axis=0)
+        )
+        manual = CORAL().fit(scaler.transform(X_target), X_source=X_source_scaled)
+        np.testing.assert_allclose(
+            pipe.transform(X_target), manual.transform(scaler.transform(X_target))
+        )
 
     def test_pipeline_gridsearchcv_pls_metadata_routing(self, sample_data):
         """Verifies that X_source metadata routing works inside a Pipeline with

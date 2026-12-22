@@ -114,13 +114,20 @@ class CORAL(DocLinkMixin, OneToOneFeatureMixin, TransformerMixin, BaseEstimator)
     >>> from sklearn.pipeline import Pipeline
     >>> from sklearn.preprocessing import StandardScaler
     >>>
+    >>> X_target = X_source * 2 + 3
+    >>> scaler = StandardScaler().fit(X_target)
+    >>> X_source_scaled = scaler.transform(X_source)
     >>> pipe = Pipeline([
-    ...     ("scaler", StandardScaler()),
+    ...     ("scaler", scaler),
     ...     ("coral", CORAL(reg=1.0)),
     ... ])
-    >>> pipe.fit(X_source, coral__X_source=X_source)
+    >>> pipe.fit(X_target, coral__X_source=X_source_scaled)
     Pipeline(steps=[('scaler', StandardScaler()), ('coral', CORAL())])
-    >>> X_adapted = pipe.transform(X_source)
+    >>> X_adapted = pipe.transform(X_target)
+
+    ``X_source`` must receive the same preprocessing as ``X`` before it is
+    passed to CORAL. For cross-validation, fit the preprocessing separately
+    within each training fold and apply it to the corresponding source data.
     """
 
     _parameter_constraints: dict = {

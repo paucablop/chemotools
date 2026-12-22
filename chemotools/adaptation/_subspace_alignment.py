@@ -240,4 +240,7 @@ class SubspaceAlignment(
         else:
             X_centered = X - self.X_mean_
 
-        return X_centered @ self.A_ @ self.components_X_source_ + self.X_source_mean_
+        X_transformed = X_centered @ self.A_ @ self.components_X_source_
+        if self.scale:
+            X_transformed = X_transformed * self.X_source_std_
+        return X_transformed + self.X_source_mean_
