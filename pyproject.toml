@@ -22,7 +22,8 @@ dependencies = [
     "scikit-learn>=1.7.0,<2",
     "scipy>=1.11.0,<2",
     # Improved Kernel PLS backend for chemotools.regression.PLSRegression
-    "ikpls>=6.4.0",
+    # ikpls < 8, as a new major version of ikpls can remove what chemotools uses
+    "ikpls>=6.4.0,<8",
 ]
 
 [project.optional-dependencies]
