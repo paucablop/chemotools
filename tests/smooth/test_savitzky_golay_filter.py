@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 from scipy.signal import savgol_filter
+from sklearn.base import clone
+from sklearn.pipeline import make_pipeline
 from sklearn.utils.estimator_checks import check_estimator
 
 from chemotools.smooth import SavitzkyGolayFilter
@@ -41,6 +43,144 @@ def test_functionality_savitzky_golay_filter(mode, x_name, x):
 
     # Assert
     assert np.allclose(smoothed, expected), "Expected smoothed output did not match"
+
+
+@pytest.mark.parametrize("mode", ["mirror", "constant", "nearest", "wrap", "interp"])
+@pytest.mark.parametrize("scale", [1.0, 1e160])
+def test_auto_window_matches_gcv_reference(mode, scale):
+    X = np.array(
+        [
+            [-2, -2, 4, 4, -2, -4, -1, -2, 4],
+            [-2, -4, -3, 4, 1, -1, 0, -4, -2],
+        ],
+        dtype=np.float64,
+    )
+    windows = (5, 7, 9)
+    polyorder = 2
+    n_features = X.shape[1]
+    impulses = np.eye(n_features)
+    scores = []
+
+    for window in windows:
+        operator = savgol_filter(impulses, window, polyorder, axis=1, mode=mode)
+        residuals = X - X @ operator
+        mean_leverage = np.trace(operator) / n_features
+        scores.append(np.mean(residuals**2) / (1 - mean_leverage) ** 2)
+
+    expected_window = windows[int(np.argmin(scores))]
+    assert expected_window == 5  # For mirror, the center coefficient alone picks 7.
+
+    transformer = SavitzkyGolayFilter(
+        window_length="auto",
+        polyorder=polyorder,
+        mode=mode,
+        max_window_length=windows[-1],
+    ).fit(scale * X)
+
+    assert transformer.window_length_ == expected_window
+
+
+@pytest.mark.parametrize("mode", ["mirror", "constant", "nearest", "wrap", "interp"])
+@pytest.mark.parametrize("window_length", [5, 7, 9])
+def test_smoothing_trace_matches_impulse_matrix(mode, window_length):
+    impulses = np.eye(9)
+    transformer = SavitzkyGolayFilter(window_length, 2, mode).fit(impulses)
+    operator = savgol_filter(impulses, window_length, 2, axis=1, mode=mode)
+
+    assert transformer._smoothing_trace(9) == pytest.approx(np.trace(operator))
+
+
+def test_auto_window_reuses_fitted_window_on_new_spectra():
+    rng = np.random.default_rng(42)
+    train = rng.normal(size=(4, 17))
+    test = rng.normal(size=(2, 17))
+    transformer = SavitzkyGolayFilter(window_length="auto", polyorder=2)
+    transformer.fit(train)
+
+    assert clone(transformer).window_length == "auto"
+    fixed = SavitzkyGolayFilter(transformer.window_length_, polyorder=2).fit(train)
+    expected = fixed.transform(test)
+    restored = SavitzkyGolayFilter.__new__(SavitzkyGolayFilter)
+    restored.__setstate__(transformer.__getstate__())
+    pipeline = make_pipeline(clone(transformer)).fit(train)
+
+    np.testing.assert_allclose(pipeline.transform(test), expected)
+    np.testing.assert_allclose(restored.transform(test[:1]), expected[:1])
+
+
+def test_auto_window_uses_shortest_tied_window_and_can_refit():
+    transformer = SavitzkyGolayFilter(window_length="auto", max_window_length=10)
+    X = np.zeros((2, 15))
+    assert transformer.fit(X).window_length_ == 3
+
+    transformer.set_params(polyorder=7)
+    assert transformer.fit(X).window_length_ == 9
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "n_features", "message"),
+    [
+        ({"axis": 0}, 9, "requires axis=1"),
+        ({}, 2, "No eligible odd window length"),
+        ({"polyorder": 2, "max_window_length": 4}, 9, "No eligible odd window length"),
+        ({"window_size": 5}, 9, "Only one of"),
+    ],
+)
+def test_auto_window_rejects_invalid_configuration(kwargs, n_features, message):
+    transformer = SavitzkyGolayFilter(window_length="auto", **kwargs)
+
+    with pytest.raises(ValueError, match=message):
+        transformer.fit(np.zeros((1, n_features)))
+
+
+def test_auto_window_rejects_identity_kernel(monkeypatch):
+    def identity_kernel(transformer):
+        kernel = np.zeros(transformer.window_length_)
+        kernel[kernel.size // 2] = 1
+        return kernel
+
+    monkeypatch.setattr(SavitzkyGolayFilter, "_compute_kernel", identity_kernel)
+    transformer = SavitzkyGolayFilter(window_length="auto")
+
+    with pytest.raises(ValueError, match="Could not score any window"):
+        transformer.fit(np.ones((1, 7)))
+
+
+def test_auto_window_skips_kernel_normalization_failure(monkeypatch):
+    compute_kernel = SavitzkyGolayFilter._compute_kernel
+
+    def kernel_with_failure(transformer):
+        if transformer.window_length_ == 3:
+            return np.zeros(3)
+        return compute_kernel(transformer)
+
+    monkeypatch.setattr(SavitzkyGolayFilter, "_compute_kernel", kernel_with_failure)
+    transformer = SavitzkyGolayFilter(window_length="auto").fit(np.zeros((1, 7)))
+
+    assert transformer.window_length_ == 5
+
+
+def test_auto_window_propagates_unexpected_kernel_error(monkeypatch):
+    def broken_kernel(transformer):
+        raise ValueError("unexpected kernel error")
+
+    monkeypatch.setattr(SavitzkyGolayFilter, "_compute_kernel", broken_kernel)
+
+    with pytest.raises(ValueError, match="unexpected kernel error"):
+        SavitzkyGolayFilter(window_length="auto").fit(np.zeros((1, 7)))
+
+
+def test_legacy_state_gets_default_window_cap():
+    X = np.arange(9, dtype=np.float64).reshape(1, -1)
+    transformer = SavitzkyGolayFilter().fit(X)
+    state = transformer.__getstate__()
+    del state["max_window_length"]
+
+    restored = SavitzkyGolayFilter.__new__(SavitzkyGolayFilter)
+    restored.__setstate__(state)
+
+    assert restored.max_window_length == 51
+    np.testing.assert_allclose(restored.transform(X), transformer.transform(X))
 
 
 def test_savitzky_golay_filter_snapshot_default():
