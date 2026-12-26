@@ -217,7 +217,7 @@ class SavitzkyGolayFilter(_BaseFIRFilter):
         3. Replace first half_window and last half_window
         positions with polynomial values
         """
-        m = self._half_
+        m = (self.window_length_ - 1) // 2
         n = len(x)
         window_len = self.window_length_
 

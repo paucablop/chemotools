@@ -15,9 +15,16 @@ from sklearn.utils._param_validation import Interval, Real, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
-class AddNoise(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator):
+class AddNoise(
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
+):
     """Add noise to input data from various probability distributions.
 
     This transformer adds random noise from specified probability distributions
@@ -43,6 +50,10 @@ class AddNoise(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimat
     ----------
     n_features_in_ : int
         Number of features in the training data.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Examples
     --------
@@ -105,7 +116,7 @@ class AddNoise(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimat
         )
 
         # Instantiate the random number generator
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
 
         return self
 
@@ -162,12 +173,12 @@ class AddNoise(DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimat
 
     def _add_gaussian_noise(self, X: np.ndarray) -> np.ndarray:
         """Add Gaussian noise to the input array."""
-        return X + self._rng.normal(0, self.scale, size=X.shape)
+        return X + self.rng_.normal(0, self.scale, size=X.shape)
 
     def _add_poisson_noise(self, X: np.ndarray) -> np.ndarray:
         """Add Poisson noise to the input array."""
-        return X + self._rng.poisson(X, size=X.shape) * self.scale
+        return X + self.rng_.poisson(X, size=X.shape) * self.scale
 
     def _add_exponential_noise(self, X: np.ndarray) -> np.ndarray:
         """Add exponential noise to the input array."""
-        return X + self._rng.exponential(self.scale, size=X.shape)
+        return X + self.rng_.exponential(self.scale, size=X.shape)

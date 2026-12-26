@@ -58,6 +58,10 @@ class MetadataFunctionTransformer(DocLinkMixin, TransformerMixin, BaseEstimator)
         Number of features seen during ``fit``.  Only set when
         ``validate=True``.
 
+    metadata_ : tuple of str
+        The metadata names checked against ``func``'s signature during
+        ``fit``.
+
     Examples
     --------
     >>> import numpy as np
@@ -141,8 +145,14 @@ class MetadataFunctionTransformer(DocLinkMixin, TransformerMixin, BaseEstimator)
         _check_metadata_signature(
             self.func, self.metadata, estimator_name=type(self).__name__
         )
-        self._is_fitted = True
+        self.metadata_ = tuple(self.metadata)
         return self
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore pickles from when ``fit`` set the private ``_is_fitted``."""
+        super().__setstate__(state)
+        if self.__dict__.pop("_is_fitted", False) and "metadata_" not in self.__dict__:
+            self.metadata_ = tuple(self.metadata)
 
     def transform(self, X: Any, **metadata: Any) -> np.ndarray:
         """
@@ -164,7 +174,7 @@ class MetadataFunctionTransformer(DocLinkMixin, TransformerMixin, BaseEstimator)
             the responsibility of ``func`` and are not validated here.
         """
         # Ensures .fit() was called
-        check_is_fitted(self, "_is_fitted")
+        check_is_fitted(self)
 
         # Validates X and ensures it has the same number of features as seen in fit
         if self.validate:

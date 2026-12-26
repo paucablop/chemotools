@@ -15,10 +15,15 @@ from sklearn.utils._param_validation import Interval, Real
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
 class BaselineShift(
-    DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
 ):
     """
     Adds a constant baseline to the data. The baseline is drawn from a one-sided
@@ -36,6 +41,10 @@ class BaselineShift(
     ----------
     n_features_in_ : int
         The number of features in the input data.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Examples
     --------
@@ -86,7 +95,7 @@ class BaselineShift(
         )
 
         # Instantiate the random number generator
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
 
         return self
 
@@ -128,5 +137,5 @@ class BaselineShift(
         return X_.reshape(-1, 1) if X_.ndim == 1 else X_
 
     def _add_baseline(self, x: np.ndarray) -> np.ndarray:
-        adding_factor = self._rng.uniform(low=0, high=self.scale)
+        adding_factor = self.rng_.uniform(low=0, high=self.scale)
         return np.add(x, adding_factor)

@@ -15,10 +15,15 @@ from sklearn.utils._param_validation import Interval, Real
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
 class SpectrumScale(
-    DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
 ):
     """
     Scales the data by a value drawn from the uniform distribution centered
@@ -36,6 +41,10 @@ class SpectrumScale(
     ----------
     n_features_in_ : int
         Number of features seen during :meth:`fit`.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Examples
     --------
@@ -86,7 +95,7 @@ class SpectrumScale(
         )
 
         # Instantiate the random number generator
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
 
         return self
 
@@ -128,5 +137,5 @@ class SpectrumScale(
         return X_.reshape(-1, 1) if X_.ndim == 1 else X_
 
     def _scale_spectrum(self, x) -> np.ndarray:
-        scaling_factor = self._rng.uniform(low=1 - self.scale, high=1 + self.scale)
+        scaling_factor = self.rng_.uniform(low=1 - self.scale, high=1 + self.scale)
         return np.multiply(x, scaling_factor)

@@ -19,10 +19,15 @@ from sklearn.utils._param_validation import Interval, Real, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
 class FractionalShift(
-    DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
 ):
     """
     Shift signals by a random fractional amount using cubic spline interpolation.
@@ -52,6 +57,10 @@ class FractionalShift(
     ----------
     n_features_in_ : int
         Number of features in the training data.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Examples
     --------
@@ -127,7 +136,7 @@ class FractionalShift(
         X = validate_data(
             self, X, y="no_validation", ensure_2d=True, reset=True, dtype=np.float64
         )
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
         return self
 
     def transform(self, X: np.ndarray, y=None) -> np.ndarray:
@@ -166,11 +175,11 @@ class FractionalShift(
     def _shift_signal(self, x: np.ndarray) -> np.ndarray:
         n = len(x)
         if self.min_shift is not None:
-            mag = self._rng.uniform(self.min_shift, self.shift)
-            sign = self._rng.choice([-1.0, 1.0])
+            mag = self.rng_.uniform(self.min_shift, self.shift)
+            sign = self.rng_.choice([-1.0, 1.0])
             shift = sign * mag
         else:
-            shift = self._rng.uniform(-self.shift, self.shift)
+            shift = self.rng_.uniform(-self.shift, self.shift)
         indices = np.arange(n)
         shifted_indices = indices + shift
 

@@ -66,6 +66,9 @@ class WhittakerSmooth(_BaseWhittaker):
     n_features_in_ : int
         The number of features in the training data.
 
+    lam_ : float
+        The regularization strength used during :meth:`fit`.
+
     References
     ----------
     [1] Eilers, P.H. (2003).

@@ -77,6 +77,9 @@ class AirPls(_BaselineWhittakerMixin, _BaseWhittaker):
         * Stored as a ``scipy.sparse`` CSC matrix if
           ``solver_type='sparse'``
 
+    lam_ : float
+        The regularization strength used during :meth:`fit`.
+
     self.w_init_ : np.ndarray
         The weights set for warm-starting.
 

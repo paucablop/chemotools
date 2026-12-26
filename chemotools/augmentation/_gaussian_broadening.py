@@ -17,10 +17,15 @@ from sklearn.utils._param_validation import Interval, Real, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from chemotools._doc_mixin import DocLinkMixin
+from chemotools.augmentation._base import _RandomStateMixin
 
 
 class GaussianBroadening(
-    DocLinkMixin, TransformerMixin, OneToOneFeatureMixin, BaseEstimator
+    _RandomStateMixin,
+    DocLinkMixin,
+    TransformerMixin,
+    OneToOneFeatureMixin,
+    BaseEstimator,
 ):
     """
     Transform spectral data by broadening peaks using Gaussian convolution.
@@ -52,6 +57,10 @@ class GaussianBroadening(
     ----------
     n_features_in_ : int
         Number of features seen during :meth:`fit`.
+
+    rng_ : numpy.random.RandomState
+        Random number generator created from ``random_state`` in :meth:`fit`.
+        Each call to :meth:`transform` draws from it.
 
     Examples
     --------
@@ -120,7 +129,7 @@ class GaussianBroadening(
             raise ValueError("sigma must be non-negative")
 
         # Initialize random number generator
-        self._rng = check_random_state(self.random_state)
+        self.rng_ = check_random_state(self.random_state)
 
         return self
 
@@ -173,7 +182,7 @@ class GaussianBroadening(
             The broadened signal.
         """
         # Randomly choose sigma between 0 and max sigma
-        sigma = self._rng.uniform(0, self.sigma)
+        sigma = self.rng_.uniform(0, self.sigma)
 
         # Apply Gaussian filter
         return gaussian_filter1d(
